@@ -3,20 +3,51 @@
 **Mata Kuliah:** Analisis Big Data  
 **Target Check-in:** Pertemuan 10 (Diumumkan Pertemuan 8, repositori dibagikan Pertemuan 9)  
 **Nama Tim:** [Tuliskan Nama Tim]  
-**Topik / Judul Produk Data:** [Contoh: Dashboard Pemantauan Cuaca Ekstrem dan Kualitas Udara Indonesia]  
+**Topik / Judul Produk Data:** Dashboard Audit Tarif dan Durasi Rute Taksi Kuning NYC (Januari 2026)
 
 ---
 
 ## 1. Problem Statement & Sasaran Pengguna (The Pitch)
 
 ### 1.1 Latar Belakang Masalah
-*Jelaskan permasalahan nyata atau kebutuhan analisis yang ingin diselesaikan melalui dashboard analitik ini. Mengapa data besar ini perlu disajikan secara interaktif?*
+Satu bulan operasional taksi kuning New York menghasilkan jutaan perjalanan. Pada rute yang sama (zona asal ke zona tujuan), tarif dan durasi bisa sangat berbeda tergantung jam dan jenis hari. Perbedaan ini tidak terlihat dari rata-rata bulanan dan sulit ditelusuri dengan spreadsheet karena kombinasi zona mencapai puluhan ribu pasangan. Data mentahnya juga mengandung baris tidak valid (tarif negatif, durasi nol atau negatif, jarak nol) yang perlu dibersihkan sebelum dibandingkan.
+
+Dashboard interaktif dibutuhkan agar analis bisa memilih rute tertentu dan langsung melihat apakah perjalanan pada jam sibuk benar-benar lebih lama atau lebih mahal dibanding jam lengang, lengkap dengan ukuran sampel agar perbandingannya bisa dipercaya.
 
 ### 1.2 Target Pengguna (Target Audience)
-*Siapa pengguna utama produk data ini? (Misal: analis meteorologi BMKG, pemangku kebijakan bencana daerah, pelaku logistik maritim, atau masyarakat umum).*
+Analis operasional taksi, misalnya staf analitik di regulator transportasi kota atau perusahaan armada, yang perlu menentukan pasangan zona mana yang layak diperiksa lebih lanjut karena selisih tarif atau durasinya mencolok antara jam sibuk dan jam lengang.
 
 ### 1.3 Nilai Tambah & Wawasan Utama
-*Wawasan atau keputusan apa yang bisa diambil oleh pengguna setelah berinteraksi dengan dashboard ini?*
+Setelah menggunakan dashboard, pengguna dapat:
+- Membandingkan median tarif dan median durasi suatu rute antara jam sibuk dan jam lengang, dipisah hari kerja dan akhir pekan.
+- Menemukan rute dengan selisih median terbesar (calon rute yang perlu diaudit), hanya dari rute dengan jumlah perjalanan yang cukup.
+- Melihat pola volume, tarif, dan durasi per jam sepanjang hari.
+- Mengetahui berapa persen perjalanan yang ditandai tidak valid, sehingga kualitas data ikut terlihat.
+
+**Skenario demo:** Pengguna memilih zona asal, zona tujuan, dan jenis hari. Dashboard menampilkan median tarif dan durasi untuk jam sibuk dan jam lengang pada rute tersebut, beserta jumlah perjalanan di tiap kelompok.
+
+### 1.4 Pertanyaan Analitik yang Dijawab Dashboard
+1. Berapa jumlah perjalanan valid pada rute dan rentang tanggal yang dipilih?
+2. Berapa median tarif (`fare_amount` atau `total_amount`) dan median durasi perjalanan pada rute tersebut?
+3. Bagaimana jumlah perjalanan, median tarif, dan median durasi berubah menurut jam penjemputan (0–23)?
+4. Pada rute yang sama, bagaimana median tarif dan durasi berbeda antara jam sibuk dan jam lengang?
+5. Apakah perbedaan jam sibuk dan lengang berubah antara hari kerja dan akhir pekan?
+6. Rute mana yang memiliki selisih absolut median tarif terbesar antara jam sibuk dan lengang, setelah memenuhi batas minimum jumlah perjalanan pada kedua kelompok?
+7. Berapa jumlah perjalanan pada setiap kelompok yang dibandingkan, agar pengguna dapat menilai kecukupan sampelnya?
+8. Berapa persentase perjalanan yang ditandai tidak valid pada data yang sedang dianalisis?
+
+Pertanyaan 1–7 dijawab melalui agregasi dan filter DuckDB di `src/queries.py`. Pertanyaan 8 menggunakan hitungan seluruh perjalanan sebelum filter `is_valid`, agar persentase kualitas data tetap mencakup baris tidak valid.
+
+### 1.5 Rencana Kueri dan Keluaran Analitik (Peran B)
+
+| Analisis | Filter atau pengelompokan | Keluaran kueri |
+|----------|---------------------------|----------------|
+| Pola per jam | Kelompokkan menurut jam penjemputan (0–23), dengan filter tanggal, zona, dan jenis hari bila dipilih | Jam, jumlah perjalanan, median tarif, median durasi |
+| Perbandingan satu rute | Zona asal dan tujuan, jenis hari, lalu kelompok jam sibuk atau lengang | Kelompok jam, jumlah perjalanan, median tarif, median durasi |
+| Peringkat rute | Kelompokkan menurut pasangan zona asal dan tujuan; syaratkan jumlah perjalanan minimum pada kedua kelompok jam | Zona asal/tujuan, jumlah perjalanan per kelompok, median tarif dan durasi per kelompok, serta selisih median |
+| Kualitas data | Hitung seluruh perjalanan sebelum membatasi analisis ke baris valid | Jumlah dan persentase perjalanan valid dan tidak valid |
+
+Kueri DuckDB menerima nilai filter sebagai parameter dan mengembalikan hasil agregat berukuran kecil dalam DataFrame untuk grafik dan tabel. Pilihan tarif, jam sibuk, aturan validitas, serta jumlah perjalanan minimum mengikuti keputusan tim yang dicatat pada bagian terkait dokumen ini.
 
 ---
 
@@ -24,57 +55,95 @@
 
 | Parameter | Keterangan |
 |-----------|------------|
-| **Nama Dataset** | [Nama Dataset, misal: BMKG Open Data / Satu Data Indonesia / E-Commerce] |
-| **Sumber Resmi** | [Tautan URL portal data] |
-| **Format Awal** | [CSV / Parquet / JSON API] |
-| **Ukuran Data** | [Minimal >500 MB atau >1 Juta Baris] |
-| **Dimensi Waktu / Temporal** | [Rentang tanggal data, misal: 2024–2026, frekuensi per menit/jam] |
-| **Fitur / Kolom Kunci** | [Sebutkan kolom-kolom analitik penting] |
+| **Nama Dataset** | NYC TLC Yellow Taxi Trip Records, Januari 2026 (salinan Parquet ZSTD di Hugging Face: `huyvu0510/nyc-taxi-trips-2026`) |
+| **Sumber Resmi** | Data asli: https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page — salinan yang dipakai: https://huggingface.co/datasets/huyvu0510/nyc-taxi-trips-2026 |
+| **Format Awal** | Parquet (kompresi ZSTD), satu file `my_data_zstd.parquet` |
+| **Ukuran Data** | 60,5 MB terkompresi, **3.724.889 baris**, 20 kolom (memenuhi syarat >1 juta baris) |
+| **Dimensi Waktu / Temporal** | 1–31 Januari 2026, granularitas per perjalanan (timestamp mikrodetik). File berisi sedikit baris di luar Januari (31 Des 2025 dan 1 Feb 2026) yang akan dibuang |
+| **Fitur / Kolom Kunci** | `tpep_pickup_datetime`, `tpep_dropoff_datetime`, `pulocationid`, `dolocationid`, `trip_distance`, `fare_amount`, `total_amount` (+ tabel referensi nama zona TLC) |
 
 ---
 
 ## 3. Diagram Arsitektur Data & Aliran Informasi
 
-Gambarkan alur bagaimana data mengalir dari disk mentah hingga ke antarmuka pengguna:
-
 ```mermaid
 flowchart TD
-    A[Dataset Mentah >1M Baris Parquet/CSV] --> B[DuckDB In-Process Analytics Engine]
-    B -->|Filter & Agregasi Cepat| C[Polars LazyFrame Transformation]
-    C -->|Hasil Ringkas Terstruktur| D[Streamlit Caching Layer @st.cache_data]
-    D --> E[Interactive UI Controls: Sidebar Widgets & Date Pickers]
-    E --> F[Plotly Express / Altair Charts]
-    F --> G[HuggingFace Spaces Live Web App]
+    A[Hugging Face Dataset<br/>my_data_zstd.parquet<br/>3,72 juta baris] -->|scripts/download_data.py<br/>revisi di-pin| B[data/raw/]
+    Z[Tabel zona TLC<br/>taxi_zone_lookup.csv] --> B
+    B --> C[Polars LazyFrame<br/>validasi tipe, filter Januari,<br/>flag tidak valid, fitur jam & jenis hari]
+    C -->|Parquet olahan, kolom terpilih| D[data/processed/trips_clean.parquet]
+    D --> E[DuckDB In-Process<br/>median, agregasi per rute/jam]
+    E -->|Hasil ringkas Polars DataFrame| F[Streamlit Caching Layer<br/>@st.cache_data]
+    F --> G[Sidebar Filter:<br/>zona asal/tujuan, jenis hari, metrik tarif]
+    G --> H[Kartu KPI, grafik per jam Plotly,<br/>tabel rute berpaginasi]
+    H --> I[HuggingFace Spaces Live Web App<br/>Docker, port 8501]
 ```
+
+Urutan pemrosesan: Polars dipakai sekali di tahap persiapan (offline / saat build) untuk membersihkan data dan menulis Parquet olahan. DuckDB kemudian membaca Parquet olahan itu setiap kali pengguna mengubah filter, dan Streamlit menyimpan hasil kuerinya di cache.
 
 ---
 
 ## 4. Rencana Pemrosesan Data & Strategi Caching
 
 ### 4.1 Peran DuckDB (SQL Engine)
-- Bagaimana data dibaca? (Contoh: pembacaan langsung direktori file Parquet berpartisi temporal).
-- Operasi analitik berat apa yang didelegasikan ke DuckDB? (Contoh: `SUMMARIZE`, window function running total, agregasi bulanan/wilayah).
+- **Pembacaan data:** DuckDB membaca langsung `data/processed/trips_clean.parquet` dengan `read_parquet()` tanpa memuat seluruh file ke memori Python. Hanya kolom yang dipakai kueri yang dibaca (projection pushdown) dan filter zona/jenis hari didorong ke pemindaian (filter pushdown).
+- **Operasi analitik berat yang didelegasikan ke DuckDB:**
+  - `median()` / `quantile_cont()` tarif dan durasi per rute, dikelompokkan jam sibuk vs jam lengang dan hari kerja vs akhir pekan.
+  - Agregasi per jam (0–23): jumlah perjalanan, median tarif, median durasi.
+  - Peringkat rute dengan selisih median terbesar (`HAVING COUNT(*) >= n_minimum`), memakai `ORDER BY ... LIMIT` untuk tabel berpaginasi.
+  - `JOIN` dengan tabel zona agar ID lokasi tampil sebagai nama zona dan borough.
+- Fungsi di `src/queries.py` diadaptasi dari template (`query_agregasi_temporal`, `query_top_n`, dll.) dengan kolom taksi menggantikan `nilai_metrik` / `wilayah`.
 
 ### 4.2 Peran Polars (Transformasi Data)
-- Operasi apa yang dilakukan di Polars? (Contoh: pembuatan fitur lag, moving average, dekomposisi temporal, atau pivoting).
+Dijalankan sekali oleh skrip persiapan (`scripts/prepare_data.py`) memakai LazyFrame + `sink_parquet`:
+- Validasi dan casting tipe (timestamp, ID zona ke `Int16`, uang ke `Float32` untuk menghemat ruang).
+- Filter waktu: hanya `tpep_pickup_datetime` antara 2026-01-01 00:00 dan 2026-01-31 23:59:59.
+- Fitur turunan: `durasi_menit`, `jam_pickup`, `hari_minggu`, `jenis_hari` (hari kerja / akhir pekan), `is_jam_sibuk`.
+- Kolom `is_valid` yang menandai baris tidak valid (lihat aturan di 4.4). Baris tidak valid tidak dihapus agar persentasenya bisa ditampilkan, tetapi dikecualikan dari perbandingan median.
+- Menulis Parquet olahan yang hanya berisi kolom kerja.
+- Di sisi dashboard, Polars juga dipakai untuk moving average per jam (`hitung_moving_average_polars`) dan deteksi pencilan IQR (`deteksi_anomali_iqr_polars`) pada hasil agregasi yang sudah kecil.
 
 ### 4.3 Strategi Optimasi Memori & Caching Streamlit
-- Bagaimana mencegah aplikasi reload lambat saat pengguna mengubah filter? (Gunakan `@st.cache_data` pada fungsi kueri berat).
-- Batas memori cloud HuggingFace Spaces gratis adalah 16GB RAM; pastikan tidak menyimpan dataset mentah 1 juta baris langsung di memori Streamlit session state!
+- Setiap fungsi kueri dibungkus `@st.cache_data`, dengan nilai filter (zona asal, zona tujuan, jenis hari, metrik tarif) dan revisi dataset sebagai argumen sehingga menjadi bagian dari kunci cache. Mengubah filter ke kombinasi yang pernah dipilih tidak memicu kueri ulang.
+- Koneksi DuckDB dibuat sekali dengan `@st.cache_resource`.
+- Yang disimpan di cache hanya hasil agregasi (puluhan sampai ribuan baris), bukan dataset 3,7 juta baris. Tidak ada data mentah di `st.session_state`.
+- Tabel rincian memakai pagination (`LIMIT/OFFSET`) agar tidak mengirim ribuan baris ke browser.
+- Waktu muat awal (cold start) diuji di HF Spaces gratis pada Phase 3; target di bawah 10 detik untuk tampilan pertama.
+
+### 4.4 Aturan Pengolahan & Kualitas Data
+- **Rentang tanggal:** berdasarkan waktu penjemputan, Januari 2026 saja.
+- **Ditandai tidak valid** (`is_valid = false`) jika salah satu berlaku: durasi ≤ 0 menit atau > 180 menit, `trip_distance` ≤ 0 atau > 100 mil, `fare_amount` ≤ 0 atau `total_amount` ≤ 0 (data memang berisi nilai negatif, misalnya `fare_amount` minimum −2.555,2), atau zona tidak dikenal (ID 264/265). Ambang ini usulan awal dan dapat diubah setelah eksplorasi.
+- **Jam sibuk (usulan, perlu keputusan tim):** hari kerja pukul 07:00–09:59 dan 16:00–19:59. Akhir pekan tidak memiliki jam sibuk pada definisi ini, sehingga perbandingan akhir pekan dapat memakai siang (11:00–18:59) vs lainnya.
+- **Ukuran sampel:** jumlah perjalanan per kelompok selalu ditampilkan. Rute dengan kurang dari 30 perjalanan per kelompok tidak dimasukkan ke peringkat selisih.
 
 ---
 
 ## 5. Rencana Tampilan Dashboard (Wireframe & Fitur UI)
 
+Alur halaman: **Filter → kartu indikator → visual utama → tabel rincian**
+
 1. **Header & Key Metrics KPI:**
-   - 4 Kartu metrik ringkasan (Total data, rata-rata, rekor ekstrem, tren persentase).
+   - 4 kartu metrik: jumlah perjalanan valid, median tarif, median durasi (menit), dan persentase baris tidak valid. Kartu tarif dan durasi menampilkan delta jam sibuk vs jam lengang.
 2. **Filter Interaktif (Sidebar):**
-   - Pemilihan stasiun/wilayah, slider rentang tanggal, filter kategori.
+   - Zona asal dan zona tujuan (selectbox dengan nama zona, opsi "Semua"), jenis hari (hari kerja / akhir pekan / semua), metrik tarif (`fare_amount` atau `total_amount`), dan slider rentang tanggal dalam Januari 2026.
 3. **Panel Visualisasi Utama:**
-   - **Tab 1 — Tren Temporal:** Line chart interaktif dengan range slider dan moving average.
-   - **Tab 2 — Analisis Distribusi & Anomali:** Box plot dan deteksi pencilan.
-   - **Tab 3 — Peta Wilayah / Spasial:** Choropleth map sebaran provinsi atau scatter map koordinat stasiun.
-   - **Tab 4 — Tabel Data Detail:** Tampilan cuplikan data terfilter dengan opsi download ringkasan CSV.
+   - **Tab 1 — Pola per Jam:** line chart jumlah perjalanan, median tarif, dan median durasi per jam (0–23), dengan area jam sibuk diberi warna latar dan moving average.
+   - **Tab 2 — Perbandingan Rute:** bar chart berdampingan median tarif dan durasi jam sibuk vs jam lengang untuk rute terpilih, plus box plot distribusinya dan jumlah perjalanan per kelompok.
+   - **Tab 3 — Peta Zona:** choropleth zona taksi NYC berdasarkan jumlah penjemputan atau median durasi (opsional, memakai shapefile/GeoJSON zona TLC).
+   - **Tab 4 — Tabel Rincian Rute:** tabel berpaginasi berisi rute dengan selisih median terbesar (zona asal, zona tujuan, n jam sibuk, n jam lengang, median masing-masing, selisih), dengan tombol download ringkasan CSV.
+
+```
++-------------------------------------------------------------+
+| Sidebar        |  Audit Tarif & Durasi Rute Taksi NYC        |
+| Zona asal  [v] |  [Perjalanan] [Median tarif] [Median durasi]|
+| Zona tujuan[v] |  [% tidak valid]                            |
+| Jenis hari [v] |---------------------------------------------|
+| Metrik tarif   |  Tab: Pola per Jam | Perbandingan Rute |    |
+|  (o) fare      |       Peta Zona | Tabel Rincian             |
+|  ( ) total     |  [ grafik utama ]                           |
+| Tanggal [==]   |  [ tabel rute berpaginasi ]                 |
++-------------------------------------------------------------+
+```
 
 ---
 
@@ -82,6 +151,14 @@ flowchart TD
 
 | Anggota Tim | Tanggung Jawab Utama di Phase 1 - 4 |
 |-------------|-------------------------------------|
-| Mahasiswa 1 | Desain arsitektur, data pipeline, dan integrasi Dockerfile |
-| Mahasiswa 2 | Penyusunan kueri analitik DuckDB dan optimasi partisi Parquet |
-| Mahasiswa 3 | Desain antarmuka Streamlit, visualisasi Plotly, dan deployment ke HF Spaces |
+| Bagus Romadon (Peran A) | Sumber dan skema di `data/README.md`, skrip unduh, validasi dan transformasi Polars (`scripts/prepare_data.py`), aturan kualitas data |
+| Afzal Raditya Dharma (Peran B) | Kueri DuckDB di `src/queries.py`, strategi caching, filter sidebar, dan visualisasi Streamlit/Plotly |
+| Muhammad Hilman Al Hazmi (Peran C) | Dockerfile, pengujian integrasi, deployment dan uji cold start di HF Spaces, video demo. Jika tim hanya dua orang, tugas ini dibagi bersama |
+
+Setiap anggota bekerja di branch masing-masing dan membuka pull request dari akun GitHub sendiri, lalu meninjau PR rekan, agar riwayat commit per individu terlihat.
+
+**Tahapan:**
+- **P10:** Check-in pitch, dataset, wireframe, arsitektur, dan peran (dokumen ini).
+- **P11:** Pipeline Polars dan query engine DuckDB dengan caching.
+- **P12:** Prototipe Streamlit live di Hugging Face Spaces (staging).
+- **Minggu 14:** Aplikasi final, README final, video demo 3–5 menit, dan presentasi.

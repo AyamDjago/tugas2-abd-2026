@@ -110,9 +110,36 @@ Tabel referensi `taxi_zone_lookup.csv`: `LocationID` (Int64), `Borough` (String)
 
 ## Skema Data Olahan — Usulan Kontrak Data (untuk Peran B dan C)
 
-> **Status: USULAN, belum final.** Kontrak ini menjadi acuan Radit (kueri DuckDB) dan Hilman (UI) agar bisa bekerja paralel dengan data palsu yang skemanya sama. Perubahan nama atau tipe kolom harus disepakati bertiga lebih dulu.
+> **Status: sudah diimplementasikan dan diverifikasi.** `scripts/prepare_data.py` benar-benar
+> menghasilkan file ini, jadi nama dan tipe kolom di bawah adalah keadaan nyata, bukan rencana.
+> Peran B (kueri DuckDB) dan peran C (UI) bisa langsung memakainya. Perubahan nama atau tipe
+> kolom harus disepakati bertiga lebih dulu karena akan merusak kueri yang sudah ditulis.
 
-File keluaran: `data/processed/trips_clean.parquet`, dibuat oleh `scripts/prepare_data.py` (Polars LazyFrame → `sink_parquet`, ZSTD), **diurutkan menurut `tpep_pickup_datetime`**. Satu baris = satu perjalanan.
+File keluaran: `data/processed/trips_clean.parquet`, dibuat oleh `scripts/prepare_data.py`
+(Polars LazyFrame → `sink_parquet`, ZSTD), **diurutkan menurut `tpep_pickup_datetime`**.
+Satu baris = satu perjalanan. File ini diabaikan `.gitignore`, jadi tiap anggota
+menjalankan sendiri: `python scripts/download_data.py` lalu `python scripts/prepare_data.py`.
+
+**Hasil yang terverifikasi** (dijalankan 2 Des 2026, Polars 2.2.0; angka yang sama juga
+dihitung ulang secara terpisah dengan DuckDB langsung dari data mentah):
+
+| Ukuran | Angka |
+|--------|-------|
+| Baris keluaran | 3.724.882 (7 baris di luar Januari 2026 dibuang) |
+| Rentang waktu jemput | 2026-01-01 00:00:00 s.d. 2026-01-31 23:59:59 |
+| Baris valid | 3.492.504 (93,8%) |
+| Baris tidak valid | 232.378 (6,2%) |
+| Perjalanan jam sibuk | 1.073.567 |
+| Ukuran file | 107.102.878 byte, 21 kolom |
+
+Rincian penyebab `is_valid = false` (satu baris bisa kena lebih dari satu sebab):
+jarak ≤ 0 sebanyak 125.738; durasi ≤ 0 sebanyak 45.070; `fare_amount` atau
+`total_amount` ≤ 0 sebanyak 41.591; zona tidak dikenal 25.249; durasi > 180 menit
+sebanyak 1.755; jarak > 100 mil sebanyak 162.
+
+Nama zona sudah digabung ke dalam file ini, jadi **kueri tidak perlu join** ke
+`taxi_zone_lookup.csv`. Tidak ada nilai kosong di kolom mana pun kecuali
+`kecepatan_mph` (45.070, saat durasi ≤ 0) dan `tarif_per_mil` (125.738, saat jarak ≤ 0).
 
 | Nama Kolom | Tipe (Polars) | Satuan / Nilai | Asal |
 |------------|:-------------:|----------------|------|
@@ -138,7 +165,8 @@ File keluaran: `data/processed/trips_clean.parquet`, dibuat oleh `scripts/prepar
 
 Kesepakatan kueri: perbandingan median tarif dan durasi memakai `WHERE is_valid`; persentase baris tidak valid dihitung dari seluruh baris.
 
-**Aturan pembersihan yang diusulkan (belum diputuskan tim):**
+**Aturan pembersihan yang dipakai pipeline** (ambang masih bisa diubah tim; ubah
+konstanta di bagian atas `scripts/prepare_data.py` lalu jalankan ulang dengan `--force`):
 
 - Batasi waktu jemput ke Januari 2026 (`2026-01-01 00:00` ≤ pickup < `2026-02-01 00:00`).
 - Durasi ≤ 0 atau > 180 menit → tidak valid.
@@ -148,4 +176,8 @@ Kesepakatan kueri: perbandingan median tarif dan durasi memakai `WHERE is_valid`
 - Rute (pasangan zona asal→tujuan) baru dibandingkan jika memiliki minimal 30 perjalanan valid per kelompok.
 - Jam sibuk = hari kerja pukul 07:00–09:59 dan 16:00–19:59.
 
-**Masih terbuka:** apakah baris tidak valid dibuang dari file olahan atau hanya ditandai `is_valid = false` (`docs/architecture.md` mengusulkan ditandai saja); `fare_amount` atau `total_amount` sebagai metrik utama.
+Baris tidak valid **tidak dibuang**, hanya ditandai `is_valid = false`, supaya
+persentasenya bisa ditampilkan di dashboard. Baris di luar Januari 2026 **dibuang**.
+
+**Masih terbuka, perlu keputusan tim:** `fare_amount` atau `total_amount` sebagai
+metrik tarif utama di KPI (pipeline menyediakan keduanya, jadi ini tidak mengubah skema).

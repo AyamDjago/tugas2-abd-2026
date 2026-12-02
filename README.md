@@ -1,8 +1,8 @@
 ---
-title: Dashboard Audit Trif & Durasi Taksi NYC
+title: Dashboard Audit Tarif & Durasi Taksi NYC
 emoji: 🚕
 colorFrom: yellow
-colorTo: blur
+colorTo: blue
 sdk: docker
 app_port: 8501
 pinned: false

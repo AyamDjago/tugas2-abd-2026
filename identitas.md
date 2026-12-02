@@ -4,6 +4,6 @@ Nama Kelompok: [Nama Kelompok]
 
 | No | Nama Lengkap | NIM | Akun GitHub |
 |:--:|--------------|-----|-------------|
-| 1 | NamaDepan NamaBelakang | 200510370311000 | @username1 |
-| 2 | NamaDepan NamaBelakang | 200510370311000 | @username2 |
-| 3 | NamaDepan NamaBelakang | 200510370311000 | @username3 |
+| 1 | Muhammad Hilman Al Hazmi | 202310370311229 | @AyamDjago |
+| 2 | Bagus Romadon | 202310370311251 | @bagusromadhon |
+| 3 | Afzal Raditya Dharma | 202310370311236 | @AfzalRaditya |

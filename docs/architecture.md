@@ -66,15 +66,33 @@ flowchart TD
 
 ## 5. Rencana Tampilan Dashboard (Wireframe & Fitur UI)
 
+```text
++-----------------------------------------------------------------------------------+
+| [SIDEBAR: FILTER]            |  DASHBOARD AUDIT TARIF & DURASI RUTE TAKSI NYC     |
+|                              |  Periode: Januari 2026                             |
+| - Rentang Tanggal            +----------------------------------------------------+
+| - Kategori Jam Sibuk         | [KPI 1]        [KPI 2]       [KPI 3]      [KPI 4]  |
+|   (Sibuk / Lengang / Semua)  | Total Trip     Median Tarif  Median       Median   |
+| - Zona Asal (PULocationID)   | Valid          (fare_amount) Durasi       Total    |
+| - Zona Tujuan (DOLocationID) |                              (Menit)      Bayar    |
+|                              +----------------------------------------------------+
+| [Tombol: Terapkan Filter]    | [Tab 1: Audit Rute] [Tab 2: Jam Sibuk] [Tab 3: Data]|
+| *(Dibungkus st.form)*        |                                                    |
+|                              |  +----------------------------------------------+  |
+|                              |  | Grafik Utama (Plotly Interactive Chart)      |  |
+|                              |  | - Bar/Scatter Perbandingan Tarif vs Durasi   |  |
+|                              |  | - Box Plot Distribusi Jam Sibuk vs Lengang   |  |
+|                              |  +----------------------------------------------+  |
++-----------------------------------------------------------------------------------+
+
 1. **Header & Key Metrics KPI:**
-   - 4 Kartu metrik ringkasan (Total data, rata-rata, rekor ekstrem, tren persentase).
+   - 4 Kartu metrik ringkasan (st.metric) di bagian atas: Total Perjalanan Valid, Median Tarif Argo (fare_amount), Median Durasi Perjalanan (menit), dan Median Total Pembayaran (total_amount) sebagai pembanding.
 2. **Filter Interaktif (Sidebar):**
-   - Pemilihan stasiun/wilayah, slider rentang tanggal, filter kategori.
+   - Kontrol filter terpusat di st.sidebar yang dibungkus dalam st.form (agar memicu satu kali rerun saat tombol ditekan): pemilih rentang tanggal (1–31 Januari 2026), filter kategori jam sibuk (hari kerja 07:00–10:00 & 16:00–20:00 vs lengang), serta filter zona asal (PULocationID) dan zona tujuan (DOLocationID).
 3. **Panel Visualisasi Utama:**
-   - **Tab 1 — Tren Temporal:** Line chart interaktif dengan range slider dan moving average.
-   - **Tab 2 — Analisis Distribusi & Anomali:** Box plot dan deteksi pencilan.
-   - **Tab 3 — Peta Wilayah / Spasial:** Choropleth map sebaran provinsi atau scatter map koordinat stasiun.
-   - **Tab 4 — Tabel Data Detail:** Tampilan cuplikan data terfilter dengan opsi download ringkasan CSV.
+   - **Tab 1 — Audit Tarif & Durasi per Rute:** Bar chart rute terpadat (minimal 30 perjalanan) dan scatter plot hubungan durasi terhadap median tarif untuk mendeteksi anomali tarif rute.
+   - **Tab 2 — Perbandingan Jam Sibuk vs Lengang:** Box plot distribusi tarif dan durasi antara jam sibuk hari kerja dan jam lengang, disertai tren harian Januari 2026.
+   - **Tab 3 — Tabel Data Detail:** Tampilan cuplikan ringkasan agregasi per rute (st.dataframe dengan LIMIT) beserta opsi unduh ringkasan CSV (st.download_button).
 
 ---
 
@@ -84,4 +102,4 @@ flowchart TD
 |-------------|-------------------------------------|
 | Mahasiswa 1 | Desain arsitektur, data pipeline, dan integrasi Dockerfile |
 | Mahasiswa 2 | Penyusunan kueri analitik DuckDB dan optimasi partisi Parquet |
-| Mahasiswa 3 | Desain antarmuka Streamlit, visualisasi Plotly, dan deployment ke HF Spaces |
+| Muhammad Hilman Al Hazmi | Desain antarmuka Streamlit, visualisasi Plotly, dan deployment ke HF Spaces |

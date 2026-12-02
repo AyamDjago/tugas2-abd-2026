@@ -8,30 +8,144 @@ Folder ini digunakan untuk menempatkan dataset yang dipakai dalam dashboard anal
 
 ## Informasi Dataset Kelompok
 
-- **Nama Dataset:** [Isi nama dataset]
-- **Sumber Data:** [Tautan sumber resmi / URL portal]
-- **Ukuran File Mentah:** [Ukuran dalam MB / GB]
-- **Jumlah Baris:** [Jumlah baris data, minimal >500 MB atau >1 Juta Baris]
-- **Format File:** [CSV / Parquet]
+- **Nama Dataset:** NYC TLC Yellow Taxi Trip Records — Januari 2026
+- **Sumber Data:**
+  - Sumber asli (resmi): NYC Taxi & Limousine Commission (TLC), TLC Trip Record Data — https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page
+  - Salinan yang dipakai: Hugging Face `huyvu0510/nyc-taxi-trips-2026` — https://huggingface.co/datasets/huyvu0510/nyc-taxi-trips-2026 (dikonversi ulang ke Parquet ZSTD oleh pengunggah memakai DuckDB; kartu dataset tidak mencantumkan lisensi, sehingga atribusi diberikan ke NYC TLC sebagai pemilik data)
+  - Revisi yang dikunci: `574e71aedf6d3022ee009d6ebcfa0d6db5b3e1ee` (17 Nov 2026)
+  - Data referensi: `taxi_zone_lookup.csv` resmi NYC TLC (ID zona → borough, nama zona)
+- **Ukuran File Mentah:** 60,5 MB (60.484.255 byte, `my_data_zstd.parquet`, kompresi ZSTD)
+- **Jumlah Baris:** 3.724.889 baris × 20 kolom (memenuhi syarat >1 juta baris)
+- **Format File:** Parquet
+
+**Profil kualitas data mentah** (dari statistik kolom Hugging Face dataset viewer untuk revisi di atas, seluruh 3.724.889 baris):
+
+| Temuan | Angka |
+|--------|-------|
+| Rentang `tpep_pickup_datetime` | 2025-12-31 23:57:29 s.d. 2026-02-01 00:45:01 (ada baris di luar Januari) |
+| `fare_amount` | min −2.555,2; maks 2.555,2; median 15,6 USD |
+| `total_amount` | min −2.560,2; maks 2.560,2; median 23,05 USD |
+| `trip_distance` | min 0; maks 269.097,48 mil (jelas salah catat); median 1,81 mil |
+| Nilai kosong (null) | 1.088.058 baris (29,2%) kosong di `passenger_count`, `ratecodeid`, `store_and_fwd_flag`, `congestion_surcharge`, `airport_fee` |
+| `pulocationid` / `dolocationid` | 1–265 (264 dan 265 = zona tidak diketahui / di luar NYC) |
+| `payment_type` | 0–4 (tidak ada kode 5 atau 6 di bulan ini) |
+
+Nilai uang negatif muncul berpasangan dengan nilai positif yang sama besar, yang mengindikasikan baris koreksi/pembatalan. Kolom kerja dashboard (`tpep_*_datetime`, `pulocationid`, `dolocationid`, `trip_distance`, `fare_amount`, `total_amount`) **tidak punya nilai kosong**.
 
 ---
 
 ## Instruksi Pengunduhan & Penyiapan Data
 
-Tuliskan perintah atau script untuk mengunduh dataset secara otomatis:
+Dari root repository:
 
 ```bash
-# Contoh pengunduhan menggunakan curl / wget:
-# curl -L -o data/dataset_mentah.parquet https://url-sumber-data.com/data.parquet
+pip install -r requirements.txt          # termasuk huggingface_hub
+python scripts/download_data.py          # unduh + verifikasi
 ```
+
+Skrip `scripts/download_data.py`:
+
+1. Mengunduh `my_data_zstd.parquet` dari Hugging Face memakai `hf_hub_download` dengan `repo_id`, `filename`, dan `revision` yang dikunci, ke `data/raw/my_data_zstd.parquet`.
+2. Mengunduh `taxi_zone_lookup.csv` dari CDN resmi TLC ke `data/raw/` (kegagalan di langkah ini hanya memberi peringatan).
+3. Melewati unduhan bila file sudah ada (pakai `--force` untuk mengunduh ulang, `--no-zones` untuk melewati tabel zona).
+4. Mencetak ukuran file, jumlah baris, dan jumlah kolom, lalu memverifikasi ukuran (60.484.255 byte), jumlah baris (3.724.889), serta nama dan tipe ke-20 kolom dari metadata Parquet. Skrip keluar dengan kode 1 jika verifikasi gagal.
+
+Contoh keluaran yang diharapkan:
+
+```text
+[unduh] huyvu0510/nyc-taxi-trips-2026/my_data_zstd.parquet @ 574e71a ...
+[unduh] https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv
+[ok] taxi_zone_lookup.csv: 265 baris zona
+[info] file         : data/raw/my_data_zstd.parquet
+[info] ukuran       : 60,484,255 byte (57.7 MiB)
+[info] jumlah baris : 3,724,889
+[info] jumlah kolom : 20  | row group: ...
+[ok] verifikasi lolos
+```
+
+Alternatif manual tanpa Python:
+
+```bash
+mkdir -p data/raw
+curl -L -o data/raw/my_data_zstd.parquet \
+  "https://huggingface.co/datasets/huyvu0510/nyc-taxi-trips-2026/resolve/574e71aedf6d3022ee009d6ebcfa0d6db5b3e1ee/my_data_zstd.parquet"
+curl -L -o data/raw/taxi_zone_lookup.csv \
+  "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv"
+```
+
+`data/raw/`, `data/processed/`, `*.parquet`, dan `*.csv` sudah diabaikan oleh `.gitignore`, jadi file data tidak ikut ter-commit.
 
 ---
 
 ## Skema Struktur Kolom Data
 
+Skema asli `my_data_zstd.parquet`. Semua nama kolom **huruf kecil** (berbeda dari file TLC asli yang memakai `VendorID`, `PULocationID`, dll.). Tipe ditulis dalam notasi Polars, dengan tipe Arrow di kurung. Kolom tebal adalah kolom kerja dashboard.
+
 | Nama Kolom | Tipe Data | Deskripsi Makna Bisnis |
 |------------|:---------:|------------------------|
-| `timestamp` | Datetime | Waktu pencatatan observasi |
-| `wilayah` | Utf8 | Nama provinsi / kota / stasiun |
-| `kategori` | Utf8 | Pengelompokan jenis data |
-| `nilai_metrik` | Float64 | Angka pengukuran utama |
+| `vendorid` | Int64 (int64) | Kode penyedia sistem perekam perjalanan (TPEP) |
+| **`tpep_pickup_datetime`** | Datetime("us") (timestamp[us]) | Waktu penumpang dijemput / argometer dinyalakan, waktu lokal New York tanpa zona waktu |
+| **`tpep_dropoff_datetime`** | Datetime("us") (timestamp[us]) | Waktu penumpang diturunkan / argometer dimatikan |
+| `passenger_count` | Float64 (float64) | Jumlah penumpang, diisi pengemudi; 29,2% kosong |
+| **`trip_distance`** | Float64 (float64) | Jarak perjalanan menurut argometer, dalam mil |
+| `ratecodeid` | Float64 (float64) | Kode tarif akhir: 1 standar, 2 JFK, 3 Newark, 4 Nassau/Westchester, 5 negosiasi, 6 group ride, 99 tidak diketahui; 29,2% kosong |
+| `store_and_fwd_flag` | String (string) | `Y` jika data perjalanan sempat disimpan di kendaraan sebelum dikirim ke server, `N` jika tidak; 29,2% kosong |
+| **`pulocationid`** | Int64 (int64) | ID zona taksi TLC tempat penjemputan (1–265) |
+| **`dolocationid`** | Int64 (int64) | ID zona taksi TLC tempat penurunan (1–265) |
+| `payment_type` | Int64 (int64) | Cara bayar: 0 flex fare, 1 kartu kredit, 2 tunai, 3 tanpa biaya, 4 sengketa |
+| **`fare_amount`** | Float64 (float64) | Tarif argometer berdasarkan waktu dan jarak (USD) |
+| `extra` | Float64 (float64) | Biaya tambahan lain-lain, mis. biaya jam sibuk dan malam (USD) |
+| `mta_tax` | Float64 (float64) | Pajak MTA yang dipicu otomatis oleh tarif argometer (USD) |
+| `tip_amount` | Float64 (float64) | Tip; hanya tercatat otomatis untuk pembayaran kartu kredit (USD) |
+| `tolls_amount` | Float64 (float64) | Total biaya tol selama perjalanan (USD) |
+| `improvement_surcharge` | Float64 (float64) | Biaya tambahan perbaikan layanan (USD) |
+| **`total_amount`** | Float64 (float64) | Total yang dibayar penumpang, tidak termasuk tip tunai (USD) |
+| `congestion_surcharge` | Float64 (float64) | Biaya kemacetan Negara Bagian New York (USD); 29,2% kosong |
+| `airport_fee` | Float64 (float64) | Biaya penjemputan di bandara LaGuardia dan JFK (USD); 29,2% kosong |
+| `cbd_congestion_fee` | Float64 (float64) | Biaya zona kemacetan Manhattan CBD (MTA, berlaku sejak Januari 2025) (USD) |
+
+Tabel referensi `taxi_zone_lookup.csv`: `LocationID` (Int64), `Borough` (String), `Zone` (String), `service_zone` (String).
+
+---
+
+## Skema Data Olahan — Usulan Kontrak Data (untuk Peran B dan C)
+
+> **Status: USULAN, belum final.** Kontrak ini menjadi acuan Radit (kueri DuckDB) dan Hilman (UI) agar bisa bekerja paralel dengan data palsu yang skemanya sama. Perubahan nama atau tipe kolom harus disepakati bertiga lebih dulu.
+
+File keluaran: `data/processed/trips_clean.parquet`, dibuat oleh `scripts/prepare_data.py` (Polars LazyFrame → `sink_parquet`, ZSTD), **diurutkan menurut `tpep_pickup_datetime`**. Satu baris = satu perjalanan.
+
+| Nama Kolom | Tipe (Polars) | Satuan / Nilai | Asal |
+|------------|:-------------:|----------------|------|
+| `tpep_pickup_datetime` | Datetime("us") | waktu lokal NYC | mentah |
+| `tpep_dropoff_datetime` | Datetime("us") | waktu lokal NYC | mentah |
+| `tanggal` | Date | 2026-01-01 … 2026-01-31 | tanggal dari pickup |
+| `jam_pickup` | Int8 | 0–23 | jam dari pickup |
+| `hari_minggu` | Int8 | 1 = Senin … 7 = Minggu (ISO) | dari pickup |
+| `jenis_hari` | String | `hari_kerja` / `akhir_pekan` | dari `hari_minggu` |
+| `is_jam_sibuk` | Boolean | lihat aturan usulan di bawah | turunan |
+| `pulocationid` | Int16 | ID zona 1–265 | mentah |
+| `dolocationid` | Int16 | ID zona 1–265 | mentah |
+| `pu_borough`, `pu_zone` | String | nama borough / zona asal | join `taxi_zone_lookup.csv` |
+| `do_borough`, `do_zone` | String | nama borough / zona tujuan | join `taxi_zone_lookup.csv` |
+| `trip_distance` | Float64 | mil | mentah |
+| `durasi_menit` | Float64 | menit (dropoff − pickup) | turunan |
+| `kecepatan_mph` | Float64 | mil per jam; null jika durasi ≤ 0 | turunan |
+| `fare_amount` | Float64 | USD | mentah |
+| `total_amount` | Float64 | USD | mentah |
+| `tarif_per_mil` | Float64 | USD per mil; null jika jarak ≤ 0 | turunan |
+| `payment_type` | Int8 | 0–4 | mentah |
+| `is_valid` | Boolean | `true` jika lolos semua aturan kualitas | turunan |
+
+Kesepakatan kueri: perbandingan median tarif dan durasi memakai `WHERE is_valid`; persentase baris tidak valid dihitung dari seluruh baris.
+
+**Aturan pembersihan yang diusulkan (belum diputuskan tim):**
+
+- Batasi waktu jemput ke Januari 2026 (`2026-01-01 00:00` ≤ pickup < `2026-02-01 00:00`).
+- Durasi ≤ 0 atau > 180 menit → tidak valid.
+- `trip_distance` ≤ 0 atau > 100 mil → tidak valid.
+- `fare_amount` ≤ 0 atau `total_amount` ≤ 0 → tidak valid (menyingkirkan baris koreksi bernilai negatif).
+- Zona 264/265 (tidak diketahui) → tidak valid.
+- Rute (pasangan zona asal→tujuan) baru dibandingkan jika memiliki minimal 30 perjalanan valid per kelompok.
+- Jam sibuk = hari kerja pukul 07:00–09:59 dan 16:00–19:59.
+
+**Masih terbuka:** apakah baris tidak valid dibuang dari file olahan atau hanya ditandai `is_valid = false` (`docs/architecture.md` mengusulkan ditandai saja); `fare_amount` atau `total_amount` sebagai metrik utama.

@@ -130,7 +130,7 @@ dihitung ulang secara terpisah dengan DuckDB langsung dari data mentah):
 | Baris valid | 3.492.504 (93,8%) |
 | Baris tidak valid | 232.378 (6,2%) |
 | Perjalanan jam sibuk | 1.073.567 |
-| Ukuran file | 107.102.878 byte, 21 kolom |
+| Ukuran file | sekitar 93 MB, 21 kolom (jumlah byte tepatnya bisa berbeda sedikit antar versi Polars/ZSTD, jadi jangan dijadikan patokan uji) |
 
 Rincian penyebab `is_valid = false` (satu baris bisa kena lebih dari satu sebab):
 jarak ≤ 0 sebanyak 125.738; durasi ≤ 0 sebanyak 45.070; `fare_amount` atau
@@ -154,16 +154,24 @@ Nama zona sudah digabung ke dalam file ini, jadi **kueri tidak perlu join** ke
 | `dolocationid` | Int16 | ID zona 1–265 | mentah |
 | `pu_borough`, `pu_zone` | String | nama borough / zona asal | join `taxi_zone_lookup.csv` |
 | `do_borough`, `do_zone` | String | nama borough / zona tujuan | join `taxi_zone_lookup.csv` |
-| `trip_distance` | Float64 | mil | mentah |
-| `durasi_menit` | Float64 | menit (dropoff − pickup) | turunan |
-| `kecepatan_mph` | Float64 | mil per jam; null jika durasi ≤ 0 | turunan |
-| `fare_amount` | Float64 | USD | mentah |
-| `total_amount` | Float64 | USD | mentah |
-| `tarif_per_mil` | Float64 | USD per mil; null jika jarak ≤ 0 | turunan |
+| `trip_distance` | Float32 | mil | mentah |
+| `durasi_menit` | Float32 | menit (dropoff − pickup) | turunan |
+| `kecepatan_mph` | Float32 | mil per jam; null jika durasi ≤ 0 | turunan |
+| `fare_amount` | Float32 | USD | mentah |
+| `total_amount` | Float32 | USD | mentah |
+| `tarif_per_mil` | Float32 | USD per mil; null jika jarak ≤ 0 | turunan |
 | `payment_type` | Int8 | 0–4 | mentah |
 | `is_valid` | Boolean | `true` jika lolos semua aturan kualitas | turunan |
 
 Kesepakatan kueri: perbandingan median tarif dan durasi memakai `WHERE is_valid`; persentase baris tidak valid dihitung dari seluruh baris.
+
+Uang, jarak, dan durasi disimpan **Float32**, sesuai rencana di
+`docs/architecture.md`. Presisinya jauh lebih dari cukup (nilai terbesar ribuan
+dengan dua angka di belakang koma) dan berkasnya jadi sekitar 14 MB lebih kecil.
+Satu akibat praktis untuk peran B: `round()` pada kolom Float32 mengembalikan
+Float32, sehingga hasilnya bisa tampil seperti `58.900001525878906`. Kalau
+angkanya mau dibulatkan untuk tampilan, cast dulu ke DOUBLE:
+`round(med_durasi::DOUBLE, 1)`.
 
 **Aturan pembersihan yang dipakai pipeline** (ambang masih bisa diubah tim; ubah
 konstanta di bagian atas `scripts/prepare_data.py` lalu jalankan ulang dengan `--force`):
@@ -181,3 +189,62 @@ persentasenya bisa ditampilkan di dashboard. Baris di luar Januari 2026 **dibuan
 
 **Masih terbuka, perlu keputusan tim:** `fare_amount` atau `total_amount` sebagai
 metrik tarif utama di KPI (pipeline menyediakan keduanya, jadi ini tidak mengubah skema).
+
+---
+
+## Lapis Agregat — `data/aggregated/` (dipakai dashboard)
+
+> **Ini sumber data utama dashboard, bukan `trips_clean.parquet`.** Kueri dan UI
+> mengambil pathnya lewat `src/data.py`, tidak pernah menulis path langsung.
+
+Dibuat oleh `scripts/aggregate_data.py` dari `data/processed/trips_clean.parquet`:
+
+```bash
+python scripts/aggregate_data.py            # buat semua agregat
+python scripts/aggregate_data.py --force    # tulis ulang
+```
+
+Lima berkas, **total sekitar 5,7 MB** dibanding 93 MB berkas barisnya, yaitu 6%.
+Karena sekecil itu, berkas agregat **sengaja ikut ter-commit** (ada pengecualian
+khusus di `.gitignore`), sehingga aplikasi di HuggingFace Spaces tidak perlu
+mengunduh berkas besar saat start dan cold start tidak menanggung ongkos unduhan.
+
+| Berkas | Nama di `src/data.py` | Baris | Ukuran | Kolom |
+|--------|----------------------|------:|-------:|-------|
+| `agg_rute.parquet` | `"rute"` | 87.153 | 1,68 MB | `pulocationid`, `dolocationid`, `pu_borough`, `pu_zone`, `do_borough`, `do_zone`, `jenis_hari`, `is_jam_sibuk`, `n`, `med_durasi`, `med_fare`, `med_total`, `med_jarak`, `med_kecepatan`, `med_tarif_per_mil` |
+| `agg_rute_harian.parquet` | `"rute_harian"` | 474.995 | 3,94 MB | `pulocationid`, `dolocationid`, `tanggal`, `is_jam_sibuk`, `n`, `med_durasi`, `med_fare`, `med_total` |
+| `agg_jam.parquet` | `"jam"` | 744 | 12,7 KB | `tanggal`, `jam_pickup`, `jenis_hari`, `is_jam_sibuk`, `n`, `med_durasi`, `med_fare`, `med_total`, `med_kecepatan` |
+| `agg_zona.parquet` | `"zona"` | 11.071 | 119 KB | `pulocationid`, `pu_borough`, `pu_zone`, `jam_pickup`, `jenis_hari`, `n`, `med_durasi`, `med_fare`, `med_kecepatan` |
+| `agg_kualitas.parquet` | `"kualitas"` | 31 | 4,6 KB | `tanggal`, `n_total`, `n_valid`, `n_durasi_nol`, `n_durasi_panjang`, `n_jarak_nol`, `n_jarak_jauh`, `n_uang_tidak_wajar`, `n_zona_tidak_dikenal` |
+
+Empat berkas pertama hanya berisi baris valid (`WHERE is_valid`). `agg_kualitas`
+memakai **seluruh** baris, karena dari situlah persentase baris tidak valid
+dihitung untuk kartu KPI. Jumlah `n` di keempat berkas pertama terverifikasi sama
+persis dengan 3.492.504 baris valid, dan `sum(n_total)` di `agg_kualitas` sama
+dengan 3.724.882.
+
+Cara memakainya:
+
+```python
+import duckdb
+from src.data import path_agregat
+
+con.execute(
+    "SELECT * FROM read_parquet(?) WHERE jenis_hari = ? AND n >= ?",
+    [path_agregat("rute"), "hari_kerja", 30],
+)
+```
+
+**Batas yang harus diingat: median tidak bisa dijumlahkan.** Median dari median
+per hari bukan median suatu rentang tanggal. Karena itu:
+
+- `agg_rute` adalah sumber angka yang **benar** untuk perbandingan jam sibuk vs
+  jam lengang, karena mediannya dihitung sekali atas seluruh Januari.
+- `agg_rute_harian` dipakai untuk tren harian dan slider rentang tanggal, dan
+  angkanya **hampiran** kalau beberapa hari digabung.
+- Tampilan yang menuntut median tepat pada rentang sembarang, atau yang butuh
+  sebaran seperti box plot, harus memakai lapis baris mentah lewat
+  `src.data.path_trips_penuh()`.
+
+Kalau ambang pembersihan atau definisi jam sibuk diubah, urutannya:
+`python scripts/prepare_data.py --force` lalu `python scripts/aggregate_data.py --force`.

@@ -48,8 +48,10 @@ flowchart TD
     A[Hugging Face Dataset<br/>my_data_zstd.parquet<br/>3,72 juta baris] -->|scripts/download_data.py<br/>revisi di-pin| B[data/raw/]
     Z[Tabel zona TLC<br/>taxi_zone_lookup.csv] --> B
     B --> C[Polars LazyFrame<br/>validasi tipe, filter Januari,<br/>flag tidak valid, fitur jam & jenis hari]
-    C -->|Parquet olahan, kolom terpilih| D[data/processed/trips_clean.parquet]
-    D --> E[DuckDB In-Process<br/>median, agregasi per rute/jam]
+    C -->|Parquet olahan, kolom terpilih| D[data/processed/trips_clean.parquet<br/>3,72 juta baris, ~93 MB<br/>diabaikan .gitignore]
+    D -->|scripts/aggregate_data.py| AG[data/aggregated/*.parquet<br/>5 tabel, ~5,7 MB<br/>ikut ter-commit]
+    AG --> E[DuckDB In-Process<br/>median, agregasi per rute/jam]
+    D -.->|hanya untuk box plot / drill-down| E
     E -->|Hasil ringkas Polars DataFrame| F[Streamlit Caching Layer<br/>@st.cache_data]
     F --> G[Sidebar Filter:<br/>zona asal/tujuan, jenis hari, metrik tarif]
     G --> H[Kartu KPI, grafik per jam Plotly,<br/>tabel rute berpaginasi]
@@ -73,7 +75,8 @@ Urutan pemrosesan: Polars dipakai sekali di tahap persiapan (offline / saat buil
 
 ### 4.2 Peran Polars (Transformasi Data)
 Dijalankan sekali oleh skrip persiapan (`scripts/prepare_data.py`) memakai LazyFrame + `sink_parquet`:
-- Validasi dan casting tipe (timestamp, ID zona ke `Int16`, uang ke `Float32` untuk menghemat ruang).
+- Validasi dan casting tipe: timestamp, ID zona ke `Int16`, serta uang, jarak, dan durasi ke
+  `Float32` untuk menghemat ruang (sudah diterapkan di kode; menghemat sekitar 14 MB).
 - Filter waktu: hanya `tpep_pickup_datetime` antara 2026-01-01 00:00 dan 2026-01-31 23:59:59.
 - Fitur turunan: `durasi_menit`, `jam_pickup`, `hari_minggu`, `jenis_hari` (hari kerja / akhir pekan), `is_jam_sibuk`.
 - Kolom `is_valid` yang menandai baris tidak valid (lihat aturan di 4.4). Baris tidak valid tidak dihapus agar persentasenya bisa ditampilkan, tetapi dikecualikan dari perbandingan median.
@@ -92,6 +95,54 @@ Dijalankan sekali oleh skrip persiapan (`scripts/prepare_data.py`) memakai LazyF
 - **Ditandai tidak valid** (`is_valid = false`) jika salah satu berlaku: durasi ≤ 0 menit atau > 180 menit, `trip_distance` ≤ 0 atau > 100 mil, `fare_amount` ≤ 0 atau `total_amount` ≤ 0 (data memang berisi nilai negatif, misalnya `fare_amount` minimum −2.555,2), atau zona tidak dikenal (ID 264/265). Ambang ini usulan awal dan dapat diubah setelah eksplorasi.
 - **Jam sibuk (usulan, perlu keputusan tim):** hari kerja pukul 07:00–09:59 dan 16:00–19:59. Akhir pekan tidak memiliki jam sibuk pada definisi ini, sehingga perbandingan akhir pekan dapat memakai siang (11:00–18:59) vs lainnya.
 - **Ukuran sampel:** jumlah perjalanan per kelompok selalu ditampilkan. Rute dengan kurang dari 30 perjalanan per kelompok tidak dimasukkan ke peringkat selisih.
+
+### 4.5 Strategi Penyediaan Data untuk Deployment
+
+Ini persoalan yang harus diputuskan sebelum Phase 3, bukan saat deployment:
+`trips_clean.parquet` berukuran sekitar 93 MB dan diabaikan `.gitignore`, jadi
+berkas itu **tidak ikut ter-push**. `Dockerfile` hanya menyalin isi repo
+(`COPY . .`), sehingga tanpa penanganan khusus aplikasi di HuggingFace Spaces
+akan hidup tanpa data sama sekali.
+
+**Keputusan: dua lapis data, dengan satu pintu akses.**
+
+1. **Satu pintu akses (`src/data.py`).** Hanya modul ini yang tahu di mana data
+   berada. `src/queries.py` dan `app.py` memanggil `path_agregat(nama)` atau
+   `path_trips_penuh()`, dan tidak pernah menulis path data langsung. Kalau
+   strategi penyimpanan berubah, yang berubah hanya satu berkas ini, bukan
+   kueri dan UI.
+
+2. **Lapis agregat ikut dibawa repo.** `scripts/aggregate_data.py` menghasilkan
+   lima tabel di `data/aggregated/` dengan total sekitar **5,7 MB**, yaitu 6%
+   dari berkas barisnya. Seluruh kartu KPI, grafik per jam, peta zona, dan tabel
+   rute pada rencana tampilan di bagian 5 bisa dilayani dari sini. Karena
+   sekecil itu, berkas ini dikecualikan di `.gitignore` dan ikut ter-commit,
+   sehingga Space tidak perlu mengunduh apa pun saat start dan cold start tidak
+   menanggung ongkos unduhan. Ini juga penerapan langsung prinsip "data seukuran
+   grafik": yang dikirim ke browser selalu hasil agregasi, tidak pernah 3,7 juta
+   baris.
+
+3. **Lapis baris mentah menyusul bila perlu.** Hanya fitur yang benar-benar
+   butuh baris per perjalanan, misalnya box plot distribusi di Tab 2, yang
+   menyentuh `trips_clean.parquet`. Bila fitur itu jadi dipakai, berkasnya
+   diunggah ke HuggingFace Dataset repo milik tim dan ditarik lewat
+   `hf_hub_download` dengan revisi dikunci — mekanisme yang sama persis dengan
+   `scripts/download_data.py`. `src/data.py` sudah menyiapkan jalurnya lewat
+   variabel lingkungan `ABD_HF_DATA_REPO` dan `ABD_HF_DATA_REVISION`. Unduhan
+   itu dilakukan **saat build image**, bukan saat startup, supaya tidak dibayar
+   ulang setiap kali Space restart.
+
+**Kenapa bukan cara lain.** Mengecilkan berkas barisnya tidak menyelesaikan
+masalah: Float32 menurunkannya dari 107 MB ke 93 MB, membuang kolom turunan ke
+69 MB, dan membuang nama zona ke 62 MB — masih terlalu besar untuk repo dan
+mengorbankan kenyamanan kueri. Git LFS menambah ketergantungan dan melanggar
+semangat aturan "jangan commit dataset". Menjalankan pembersihan saat build
+Docker membuat setiap rebuild mengunduh ulang 60 MB data mentah dan berisiko
+kehabisan waktu build.
+
+**Batas yang diterima.** Median tidak bisa dijumlahkan, sehingga median pada
+rentang tanggal sembarang yang dihitung dari `agg_rute_harian` bersifat
+hampiran. Rinciannya ada di `data/README.md` bagian Lapis Agregat.
 
 ---
 
@@ -128,7 +179,7 @@ Alur halaman: **Filter → kartu indikator → visual utama → tabel rincian**
 
 | Anggota Tim | Tanggung Jawab Utama di Phase 1 - 4 |
 |-------------|-------------------------------------|
-| Bagus Romadon (Peran A) | Sumber dan skema di `data/README.md`, skrip unduh, validasi dan transformasi Polars (`scripts/prepare_data.py`), aturan kualitas data |
+| Bagus Romadon (Peran A) | Sumber dan skema di `data/README.md`, skrip unduh, validasi dan transformasi Polars (`scripts/prepare_data.py`), aturan kualitas data, pra-agregasi (`scripts/aggregate_data.py`), dan lapisan akses data (`src/data.py`) |
 | Afzal Raditya Dharma (Peran B) | Kueri DuckDB di `src/queries.py`, strategi caching, filter sidebar, dan visualisasi Streamlit/Plotly |
 | Muhammad Hilman Al Hazmi (Peran C) | Dockerfile, pengujian integrasi, deployment dan uji cold start di HF Spaces, video demo. Jika tim hanya dua orang, tugas ini dibagi bersama |
 

@@ -37,6 +37,9 @@ ZONA_TIDAK_DIKENAL = (264, 265)
 JAM_SIBUK = (7, 8, 9, 16, 17, 18, 19)  # hanya berlaku pada hari kerja
 
 # Urutan dan tipe kolom keluaran. Ini kontrak data untuk peran B dan C.
+# Uang, jarak, dan durasi disimpan Float32 sesuai rencana di
+# docs/architecture.md: presisinya jauh lebih dari cukup (nilai terbesar
+# ribuan, dua angka di belakang koma) dan berkasnya ~14 MB lebih kecil.
 SKEMA_KELUARAN: dict[str, pl.DataType] = {
     "tpep_pickup_datetime": pl.Datetime("us"),
     "tpep_dropoff_datetime": pl.Datetime("us"),
@@ -51,12 +54,12 @@ SKEMA_KELUARAN: dict[str, pl.DataType] = {
     "pu_zone": pl.String,
     "do_borough": pl.String,
     "do_zone": pl.String,
-    "trip_distance": pl.Float64,
-    "durasi_menit": pl.Float64,
-    "kecepatan_mph": pl.Float64,
-    "fare_amount": pl.Float64,
-    "total_amount": pl.Float64,
-    "tarif_per_mil": pl.Float64,
+    "trip_distance": pl.Float32,
+    "durasi_menit": pl.Float32,
+    "kecepatan_mph": pl.Float32,
+    "fare_amount": pl.Float32,
+    "total_amount": pl.Float32,
+    "tarif_per_mil": pl.Float32,
     "payment_type": pl.Int8,
     "is_valid": pl.Boolean,
 }

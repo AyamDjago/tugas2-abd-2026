@@ -19,10 +19,14 @@ aturan di slide kuliah.
 
 Yang perlu diingat: **median tidak bisa dijumlahkan.** Median dari median per
 hari bukan median suatu rentang tanggal. Karena itu `agg_rute` (tanpa dimensi
-tanggal) adalah sumber angka yang benar untuk perbandingan jam sibuk, sedangkan
-`agg_rute_harian` dipakai untuk tren harian dan rentang tanggal sebagai angka
-hampiran. Kalau suatu tampilan menuntut median tepat pada rentang sembarang,
-tampilan itu harus memakai lapis baris mentah lewat `src.data.path_trips_penuh()`.
+tanggal) adalah sumber angka yang benar untuk perbandingan jam padat, sedangkan
+`agg_rute_harian` dipakai untuk tren harian, dan angkanya tepat per hari. Karena
+itu dashboard tidak menyediakan slider rentang tanggal sembarang: setiap angka
+yang tampil adalah hasil hitungan sebenarnya, bukan hampiran.
+
+Box plot pada Tab 2 juga dilayani dari sini lewat kolom persentil di `agg_rute`,
+karena box plot hanya butuh lima angka, bukan jutaan baris. Dengan begitu
+dashboard sama sekali tidak memerlukan berkas baris mentah yang 93 MB itu.
 """
 
 from __future__ import annotations
@@ -45,37 +49,46 @@ JARAK_MAKS_MIL = 100.0
 
 # Satu entri per berkas agregat. Kunci harus ada di src.data.AGREGAT.
 KUERI: dict[str, str] = {
-    # Sumber angka utama perbandingan jam sibuk vs jam lengang per rute.
+    # Sumber angka utama perbandingan jam padat vs jam lengang per rute.
     "rute": """
         SELECT pulocationid, dolocationid,
                any_value(pu_borough) AS pu_borough, any_value(pu_zone) AS pu_zone,
                any_value(do_borough) AS do_borough, any_value(do_zone) AS do_zone,
-               jenis_hari, is_jam_sibuk,
+               jenis_hari, is_jam_padat,
                count(*)                  AS n,
                median(durasi_menit)      AS med_durasi,
                median(fare_amount)       AS med_fare,
                median(total_amount)      AS med_total,
                median(trip_distance)     AS med_jarak,
                median(kecepatan_mph)     AS med_kecepatan,
-               median(tarif_per_mil)     AS med_tarif_per_mil
+               median(tarif_per_mil)     AS med_tarif_per_mil,
+               -- Lima angka untuk box plot, sehingga Tab 2 tidak perlu baris mentah.
+               quantile_cont(durasi_menit, 0.10) AS durasi_p10,
+               quantile_cont(durasi_menit, 0.25) AS durasi_p25,
+               quantile_cont(durasi_menit, 0.75) AS durasi_p75,
+               quantile_cont(durasi_menit, 0.90) AS durasi_p90,
+               quantile_cont(fare_amount, 0.10)  AS fare_p10,
+               quantile_cont(fare_amount, 0.25)  AS fare_p25,
+               quantile_cont(fare_amount, 0.75)  AS fare_p75,
+               quantile_cont(fare_amount, 0.90)  AS fare_p90
         FROM read_parquet(?)
         WHERE is_valid
-        GROUP BY pulocationid, dolocationid, jenis_hari, is_jam_sibuk
+        GROUP BY pulocationid, dolocationid, jenis_hari, is_jam_padat
     """,
     # Untuk tren harian dan slider rentang tanggal (median hampiran, lihat docstring).
     "rute_harian": """
-        SELECT pulocationid, dolocationid, tanggal, is_jam_sibuk,
+        SELECT pulocationid, dolocationid, tanggal, is_jam_padat,
                count(*)             AS n,
                median(durasi_menit) AS med_durasi,
                median(fare_amount)  AS med_fare,
                median(total_amount) AS med_total
         FROM read_parquet(?)
         WHERE is_valid
-        GROUP BY pulocationid, dolocationid, tanggal, is_jam_sibuk
+        GROUP BY pulocationid, dolocationid, tanggal, is_jam_padat
     """,
     # Grafik pola per jam. Sangat kecil, aman dipakai tanpa filter apa pun.
     "jam": """
-        SELECT tanggal, jam_pickup, jenis_hari, is_jam_sibuk,
+        SELECT tanggal, jam_pickup, jenis_hari, is_jam_padat,
                count(*)              AS n,
                median(durasi_menit)  AS med_durasi,
                median(fare_amount)   AS med_fare,
@@ -83,7 +96,7 @@ KUERI: dict[str, str] = {
                median(kecepatan_mph) AS med_kecepatan
         FROM read_parquet(?)
         WHERE is_valid
-        GROUP BY tanggal, jam_pickup, jenis_hari, is_jam_sibuk
+        GROUP BY tanggal, jam_pickup, jenis_hari, is_jam_padat
     """,
     # Peta zona dan ringkasan per zona penjemputan.
     "zona": """
@@ -121,9 +134,9 @@ PARAMETER: dict[str, list] = {
 }
 
 URUT: dict[str, list[str]] = {
-    "rute": ["pulocationid", "dolocationid", "jenis_hari", "is_jam_sibuk"],
-    "rute_harian": ["pulocationid", "dolocationid", "tanggal", "is_jam_sibuk"],
-    "jam": ["tanggal", "jam_pickup", "jenis_hari", "is_jam_sibuk"],
+    "rute": ["pulocationid", "dolocationid", "jenis_hari", "is_jam_padat"],
+    "rute_harian": ["pulocationid", "dolocationid", "tanggal", "is_jam_padat"],
+    "jam": ["tanggal", "jam_pickup", "jenis_hari", "is_jam_padat"],
     "zona": ["pulocationid", "jam_pickup", "jenis_hari"],
     "kualitas": ["tanggal"],
 }

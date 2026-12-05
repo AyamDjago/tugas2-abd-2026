@@ -34,7 +34,11 @@ AKHIR_BULAN = "2026-02-01 00:00:00"  # eksklusif
 DURASI_MAKS_MENIT = 180.0
 JARAK_MAKS_MIL = 100.0
 ZONA_TIDAK_DIKENAL = (264, 265)
-JAM_SIBUK = (7, 8, 9, 16, 17, 18, 19)  # hanya berlaku pada hari kerja
+# Jam padat ditentukan dari data, bukan dari asumsi jam berangkat kerja: jam yang
+# kecepatan median perjalanannya di bawah median hari itu. Hasilnya satu blok
+# panjang, bukan dua puncak pagi dan sore. Rinciannya di docs/architecture.md 4.4.
+JAM_PADAT_HARI_KERJA = tuple(range(8, 20))    # 08:00-19:59, median hari 9,08 mph
+JAM_PADAT_AKHIR_PEKAN = tuple(range(11, 21))  # 11:00-20:59, median hari 10,22 mph
 
 # Urutan dan tipe kolom keluaran. Ini kontrak data untuk peran B dan C.
 # Uang, jarak, dan durasi disimpan Float32 sesuai rencana di
@@ -47,7 +51,7 @@ SKEMA_KELUARAN: dict[str, pl.DataType] = {
     "jam_pickup": pl.Int8,
     "hari_minggu": pl.Int8,
     "jenis_hari": pl.String,
-    "is_jam_sibuk": pl.Boolean,
+    "is_jam_padat": pl.Boolean,
     "pulocationid": pl.Int16,
     "dolocationid": pl.Int16,
     "pu_borough": pl.String,
@@ -115,10 +119,10 @@ def bangun_pipeline() -> pl.LazyFrame:
         .otherwise(None)
         .alias("tarif_per_mil"),
     ).with_columns(
-        (
-            (pl.col("jenis_hari") == "hari_kerja")
-            & pl.col("jam_pickup").is_in(JAM_SIBUK)
-        ).alias("is_jam_sibuk"),
+        pl.when(pl.col("jenis_hari") == "hari_kerja")
+        .then(pl.col("jam_pickup").is_in(JAM_PADAT_HARI_KERJA))
+        .otherwise(pl.col("jam_pickup").is_in(JAM_PADAT_AKHIR_PEKAN))
+        .alias("is_jam_padat"),
         (
             (pl.col("durasi_menit") > 0)
             & (pl.col("durasi_menit") <= DURASI_MAKS_MENIT)
@@ -173,7 +177,7 @@ def ringkas(path: Path) -> None:
     angka = lf.select(
         pl.len().alias("baris"),
         pl.col("is_valid").sum().alias("valid"),
-        pl.col("is_jam_sibuk").sum().alias("jam_sibuk"),
+        pl.col("is_jam_padat").sum().alias("jam_padat"),
         pl.col("tpep_pickup_datetime").min().alias("jemput_awal"),
         pl.col("tpep_pickup_datetime").max().alias("jemput_akhir"),
         pl.col("pu_zone").null_count().alias("pu_zone_null"),
@@ -184,7 +188,7 @@ def ringkas(path: Path) -> None:
     print(f"[info] baris    : {baris:,}")
     print(f"[info] valid    : {valid:,} ({valid / baris:.1%}) | "
           f"tidak valid {baris - valid:,} ({1 - valid / baris:.1%})")
-    print(f"[info] jam sibuk: {angka['jam_sibuk']:,}")
+    print(f"[info] jam padat: {angka['jam_padat']:,}")
     print(f"[info] rentang  : {angka['jemput_awal']} s.d. {angka['jemput_akhir']}")
     print(f"[info] pu_zone kosong: {angka['pu_zone_null']:,}")
 

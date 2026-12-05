@@ -129,7 +129,7 @@ dihitung ulang secara terpisah dengan DuckDB langsung dari data mentah):
 | Rentang waktu jemput | 2026-01-01 00:00:00 s.d. 2026-01-31 23:59:59 |
 | Baris valid | 3.492.504 (93,8%) |
 | Baris tidak valid | 232.378 (6,2%) |
-| Perjalanan jam sibuk | 1.073.567 |
+| Perjalanan jam padat | 2.388.843 (2.207.590 di antaranya valid, 63,2% dari baris valid) |
 | Ukuran file | sekitar 93 MB, 21 kolom (jumlah byte tepatnya bisa berbeda sedikit antar versi Polars/ZSTD, jadi jangan dijadikan patokan uji) |
 
 Rincian penyebab `is_valid = false` (satu baris bisa kena lebih dari satu sebab):
@@ -149,7 +149,7 @@ Nama zona sudah digabung ke dalam file ini, jadi **kueri tidak perlu join** ke
 | `jam_pickup` | Int8 | 0–23 | jam dari pickup |
 | `hari_minggu` | Int8 | 1 = Senin … 7 = Minggu (ISO) | dari pickup |
 | `jenis_hari` | String | `hari_kerja` / `akhir_pekan` | dari `hari_minggu` |
-| `is_jam_sibuk` | Boolean | lihat aturan usulan di bawah | turunan |
+| `is_jam_padat` | Boolean | jam dengan kemacetan di atas rata-rata; lihat aturan di bawah | turunan |
 | `pulocationid` | Int16 | ID zona 1–265 | mentah |
 | `dolocationid` | Int16 | ID zona 1–265 | mentah |
 | `pu_borough`, `pu_zone` | String | nama borough / zona asal | join `taxi_zone_lookup.csv` |
@@ -182,13 +182,52 @@ konstanta di bagian atas `scripts/prepare_data.py` lalu jalankan ulang dengan `-
 - `fare_amount` ≤ 0 atau `total_amount` ≤ 0 → tidak valid (menyingkirkan baris koreksi bernilai negatif).
 - Zona 264/265 (tidak diketahui) → tidak valid.
 - Rute (pasangan zona asal→tujuan) baru dibandingkan jika memiliki minimal 30 perjalanan valid per kelompok.
-- Jam sibuk = hari kerja pukul 07:00–09:59 dan 16:00–19:59.
+- Jam padat = hari kerja pukul **08:00–19:59**, akhir pekan pukul **11:00–20:59**.
 
 Baris tidak valid **tidak dibuang**, hanya ditandai `is_valid = false`, supaya
 persentasenya bisa ditampilkan di dashboard. Baris di luar Januari 2026 **dibuang**.
 
-**Masih terbuka, perlu keputusan tim:** `fare_amount` atau `total_amount` sebagai
-metrik tarif utama di KPI (pipeline menyediakan keduanya, jadi ini tidak mengubah skema).
+### Keputusan tim yang sudah disahkan
+
+Tidak ada lagi yang terbuka di kontrak data ini. Empat keputusan berikut sudah final
+per 5 Desember 2026 dan jangan diubah sendirian:
+
+**Metrik tarif utama: `fare_amount`.** `total_amount` tetap tersedia sebagai pilihan
+di sidebar, tetapi bukan angka utama KPI. Alasannya kolom `extra` pada data mentah
+melonjak dari rata-rata sekitar 0,65 USD menjadi sekitar 2,4 USD persis pada pukul
+16:00–19:59 hari kerja, karena TLC memang memungut surcharge jam sibuk di jendela itu.
+Memakai `total_amount` membuat kesimpulan "jam padat lebih mahal" benar dengan
+sendirinya: 93,8% rute tampak lebih mahal, dibanding 53,5% bila memakai `fare_amount`.
+
+**Definisi jam padat diturunkan dari data, bukan dari asumsi jam berangkat kerja.**
+Aturannya: jam padat adalah jam yang kecepatan median perjalanannya berada di bawah
+median hari itu. Hasilnya hari kerja 08:00–19:59 (median hari 9,08 mph) dan akhir
+pekan 11:00–20:59 (median hari 10,22 mph).
+
+Asumsi awal kami, pagi 07:00–09:59 dan sore 16:00–19:59, ternyata tidak didukung data.
+Pukul 07:00 justru termasuk lancar (10,51 mph), sedangkan jam termacet adalah 15:00
+(7,69 mph) dan 11:00 (7,75 mph) yang semula tidak terhitung. Diuji langsung: jendela
+surcharge TLC 16:00–19:59 dibandingkan siang hari kerja 10:00–15:59 malah **0,87 menit
+lebih cepat**, dan hanya 28,5% rute yang lebih lama. Kemacetan di Januari 2026 bukan dua
+puncak, melainkan satu blok panjang sepanjang jam kerja.
+
+Definisi baru juga jauh lebih tajam saat diuji per rute dengan ambang 30 perjalanan:
+
+| Definisi | Rute lolos | Selisih durasi | Rute lebih lama saat padat |
+|---|---:|---:|---:|
+| lama (hari kerja 7–9 & 16–19) | 3.291 | +2,18 menit | 84,6% |
+| baru, hari kerja | 3.486 | +4,68 menit | 98,1% |
+| baru, akhir pekan | 2.365 | +3,46 menit | 98,8% |
+
+Karena istilah "jam sibuk" menyesatkan untuk jendela selebar itu, kolomnya bernama
+`is_jam_padat`, bukan `is_jam_sibuk`.
+
+**Baris tidak valid ditandai, tidak dibuang,** supaya persentasenya bisa ditampilkan
+sebagai KPI kualitas data.
+
+**Ambang pembersihan disahkan apa adanya.** Durasi di atas 180 menit hanya menyingkirkan
+1.755 baris dan jarak di atas 100 mil hanya 162 baris, jadi ambangnya longgar dan tidak
+memotong data yang wajar.
 
 ---
 
@@ -204,16 +243,16 @@ python scripts/aggregate_data.py            # buat semua agregat
 python scripts/aggregate_data.py --force    # tulis ulang
 ```
 
-Lima berkas, **total sekitar 5,7 MB** dibanding 93 MB berkas barisnya, yaitu 6%.
+Lima berkas, **total sekitar 8,7 MB** dibanding 93 MB berkas barisnya, yaitu 9%.
 Karena sekecil itu, berkas agregat **sengaja ikut ter-commit** (ada pengecualian
 khusus di `.gitignore`), sehingga aplikasi di HuggingFace Spaces tidak perlu
 mengunduh berkas besar saat start dan cold start tidak menanggung ongkos unduhan.
 
 | Berkas | Nama di `src/data.py` | Baris | Ukuran | Kolom |
 |--------|----------------------|------:|-------:|-------|
-| `agg_rute.parquet` | `"rute"` | 87.153 | 1,68 MB | `pulocationid`, `dolocationid`, `pu_borough`, `pu_zone`, `do_borough`, `do_zone`, `jenis_hari`, `is_jam_sibuk`, `n`, `med_durasi`, `med_fare`, `med_total`, `med_jarak`, `med_kecepatan`, `med_tarif_per_mil` |
-| `agg_rute_harian.parquet` | `"rute_harian"` | 474.995 | 3,94 MB | `pulocationid`, `dolocationid`, `tanggal`, `is_jam_sibuk`, `n`, `med_durasi`, `med_fare`, `med_total` |
-| `agg_jam.parquet` | `"jam"` | 744 | 12,7 KB | `tanggal`, `jam_pickup`, `jenis_hari`, `is_jam_sibuk`, `n`, `med_durasi`, `med_fare`, `med_total`, `med_kecepatan` |
+| `agg_rute.parquet` | `"rute"` | 101.782 | 4,24 MB | `pulocationid`, `dolocationid`, `pu_borough`, `pu_zone`, `do_borough`, `do_zone`, `jenis_hari`, `is_jam_padat`, `n`, `med_durasi`, `med_fare`, `med_total`, `med_jarak`, `med_kecepatan`, `med_tarif_per_mil`, `durasi_p10`, `durasi_p25`, `durasi_p75`, `durasi_p90`, `fare_p10`, `fare_p25`, `fare_p75`, `fare_p90` |
+| `agg_rute_harian.parquet` | `"rute_harian"` | 521.867 | 4,32 MB | `pulocationid`, `dolocationid`, `tanggal`, `is_jam_padat`, `n`, `med_durasi`, `med_fare`, `med_total` |
+| `agg_jam.parquet` | `"jam"` | 744 | 12,7 KB | `tanggal`, `jam_pickup`, `jenis_hari`, `is_jam_padat`, `n`, `med_durasi`, `med_fare`, `med_total`, `med_kecepatan` |
 | `agg_zona.parquet` | `"zona"` | 11.071 | 119 KB | `pulocationid`, `pu_borough`, `pu_zone`, `jam_pickup`, `jenis_hari`, `n`, `med_durasi`, `med_fare`, `med_kecepatan` |
 | `agg_kualitas.parquet` | `"kualitas"` | 31 | 4,6 KB | `tanggal`, `n_total`, `n_valid`, `n_durasi_nol`, `n_durasi_panjang`, `n_jarak_nol`, `n_jarak_jauh`, `n_uang_tidak_wajar`, `n_zona_tidak_dikenal` |
 
@@ -235,16 +274,24 @@ con.execute(
 )
 ```
 
-**Batas yang harus diingat: median tidak bisa dijumlahkan.** Median dari median
-per hari bukan median suatu rentang tanggal. Karena itu:
+**Median tidak bisa dijumlahkan**, dan dashboard dirancang supaya persoalan itu tidak
+pernah muncul. Median dari median per hari bukan median suatu rentang tanggal, karena itu
+dashboard **tidak menyediakan slider rentang tanggal sembarang**. Pembagiannya:
 
-- `agg_rute` adalah sumber angka yang **benar** untuk perbandingan jam sibuk vs
-  jam lengang, karena mediannya dihitung sekali atas seluruh Januari.
-- `agg_rute_harian` dipakai untuk tren harian dan slider rentang tanggal, dan
-  angkanya **hampiran** kalau beberapa hari digabung.
-- Tampilan yang menuntut median tepat pada rentang sembarang, atau yang butuh
-  sebaran seperti box plot, harus memakai lapis baris mentah lewat
-  `src.data.path_trips_penuh()`.
+- `agg_rute` adalah sumber angka KPI dan perbandingan jam padat vs jam lengang.
+  Mediannya dihitung sekali atas seluruh Januari 2026, jadi **tepat**.
+- `agg_rute_harian` dan `agg_jam` dipakai untuk tren harian. Angkanya juga **tepat**,
+  karena dibaca per hari, bukan digabung antar hari.
 
-Kalau ambang pembersihan atau definisi jam sibuk diubah, urutannya:
+Dengan begitu tidak ada satu pun angka hampiran di dashboard.
+
+**Box plot juga dilayani dari lapis agregat.** Box plot hanya butuh lima angka, bukan
+jutaan baris, sehingga `agg_rute` menyimpan `durasi_p10/p25/p75/p90` dan
+`fare_p10/p25/p75/p90` hasil `quantile_cont()`. Akibatnya **dashboard sama sekali tidak
+memerlukan berkas baris mentah 93 MB itu**: aplikasi di HuggingFace Spaces cukup jalan
+dari 8,7 MB yang ikut di repo, tanpa unduhan saat build maupun saat start.
+`src.data.path_trips_penuh()` tetap ada untuk analisis sekali jalan di laptop, bukan
+untuk dashboard.
+
+Kalau ambang pembersihan atau definisi jam padat diubah, urutannya:
 `python scripts/prepare_data.py --force` lalu `python scripts/aggregate_data.py --force`.

@@ -12,19 +12,21 @@
 ### 1.1 Latar Belakang Masalah
 Satu bulan operasional taksi kuning New York menghasilkan jutaan perjalanan. Pada rute yang sama (zona asal ke zona tujuan), tarif dan durasi bisa sangat berbeda tergantung jam dan jenis hari. Perbedaan ini tidak terlihat dari rata-rata bulanan dan sulit ditelusuri dengan spreadsheet karena kombinasi zona mencapai puluhan ribu pasangan. Data mentahnya juga mengandung baris tidak valid (tarif negatif, durasi nol atau negatif, jarak nol) yang perlu dibersihkan sebelum dibandingkan.
 
-Dashboard interaktif dibutuhkan agar analis bisa memilih rute tertentu dan langsung melihat apakah perjalanan pada jam sibuk benar-benar lebih lama atau lebih mahal dibanding jam lengang, lengkap dengan ukuran sampel agar perbandingannya bisa dipercaya.
+Dashboard interaktif dibutuhkan agar analis bisa memilih rute tertentu dan langsung melihat seberapa jauh perjalanan pada jam padat lebih lama atau lebih mahal dibanding jam lengang, lengkap dengan ukuran sampel agar perbandingannya bisa dipercaya.
+
+Satu catatan penting yang lahir dari eksplorasi data ini: definisi "jam sibuk" yang kami pakai di awal, yaitu pagi 07:00–09:59 dan sore 16:00–19:59, **tidak didukung data**. Pukul 07:00 justru termasuk jam lancar, sedangkan jam termacet adalah 15:00 dan 11:00 yang semula tidak terhitung. Kemacetan Januari 2026 berbentuk satu blok panjang sepanjang jam kerja, bukan dua puncak. Karena itu produk ini memakai istilah **jam padat** dengan batas yang diturunkan dari data, dan hal itu dijelaskan di bagian 4.4.
 
 ### 1.2 Target Pengguna (Target Audience)
-Analis operasional taksi, misalnya staf analitik di regulator transportasi kota atau perusahaan armada, yang perlu menentukan pasangan zona mana yang layak diperiksa lebih lanjut karena selisih tarif atau durasinya mencolok antara jam sibuk dan jam lengang.
+Analis operasional taksi, misalnya staf analitik di regulator transportasi kota atau perusahaan armada, yang perlu menentukan pasangan zona mana yang layak diperiksa lebih lanjut karena selisih tarif atau durasinya mencolok antara jam padat dan jam lengang.
 
 ### 1.3 Nilai Tambah & Wawasan Utama
 Setelah menggunakan dashboard, pengguna dapat:
-- Membandingkan median tarif dan median durasi suatu rute antara jam sibuk dan jam lengang, dipisah hari kerja dan akhir pekan.
+- Membandingkan median tarif dan median durasi suatu rute antara jam padat dan jam lengang, dipisah hari kerja dan akhir pekan.
 - Menemukan rute dengan selisih median terbesar (calon rute yang perlu diaudit), hanya dari rute dengan jumlah perjalanan yang cukup.
 - Melihat pola volume, tarif, dan durasi per jam sepanjang hari.
 - Mengetahui berapa persen perjalanan yang ditandai tidak valid, sehingga kualitas data ikut terlihat.
 
-**Skenario demo:** Pengguna memilih zona asal, zona tujuan, dan jenis hari. Dashboard menampilkan median tarif dan durasi untuk jam sibuk dan jam lengang pada rute tersebut, beserta jumlah perjalanan di tiap kelompok.
+**Skenario demo:** Pengguna memilih zona asal, zona tujuan, dan jenis hari. Dashboard menampilkan median tarif dan durasi untuk jam padat dan jam lengang pada rute tersebut, beserta jumlah perjalanan di tiap kelompok. Contoh nyata dari data: rute JFK Airport menuju Times Sq/Theatre District pada hari kerja bermedian 40,0 menit saat lengang dan 58,3 menit saat padat.
 
 ---
 
@@ -49,9 +51,9 @@ flowchart TD
     Z[Tabel zona TLC<br/>taxi_zone_lookup.csv] --> B
     B --> C[Polars LazyFrame<br/>validasi tipe, filter Januari,<br/>flag tidak valid, fitur jam & jenis hari]
     C -->|Parquet olahan, kolom terpilih| D[data/processed/trips_clean.parquet<br/>3,72 juta baris, ~93 MB<br/>diabaikan .gitignore]
-    D -->|scripts/aggregate_data.py| AG[data/aggregated/*.parquet<br/>5 tabel, ~5,7 MB<br/>ikut ter-commit]
-    AG --> E[DuckDB In-Process<br/>median, agregasi per rute/jam]
-    D -.->|hanya untuk box plot / drill-down| E
+    D -->|scripts/aggregate_data.py| AG[data/aggregated/*.parquet<br/>5 tabel, ~8,7 MB<br/>median + persentil<br/>ikut ter-commit]
+    AG --> E[DuckDB In-Process<br/>baca agregat, filter, peringkat]
+    D -.->|tidak dipakai dashboard;<br/>hanya analisis sekali jalan| E
     E -->|Hasil ringkas Polars DataFrame| F[Streamlit Caching Layer<br/>@st.cache_data]
     F --> G[Sidebar Filter:<br/>zona asal/tujuan, jenis hari, metrik tarif]
     G --> H[Kartu KPI, grafik per jam Plotly,<br/>tabel rute berpaginasi]
@@ -67,7 +69,7 @@ Urutan pemrosesan: Polars dipakai sekali di tahap persiapan (offline / saat buil
 ### 4.1 Peran DuckDB (SQL Engine)
 - **Pembacaan data:** DuckDB membaca langsung `data/processed/trips_clean.parquet` dengan `read_parquet()` tanpa memuat seluruh file ke memori Python. Hanya kolom yang dipakai kueri yang dibaca (projection pushdown) dan filter zona/jenis hari didorong ke pemindaian (filter pushdown).
 - **Operasi analitik berat yang didelegasikan ke DuckDB:**
-  - `median()` / `quantile_cont()` tarif dan durasi per rute, dikelompokkan jam sibuk vs jam lengang dan hari kerja vs akhir pekan.
+  - `median()` / `quantile_cont()` tarif dan durasi per rute, dikelompokkan jam padat vs jam lengang dan hari kerja vs akhir pekan. Dijalankan sekali di `scripts/aggregate_data.py`, hasilnya dipakai berulang oleh dashboard.
   - Agregasi per jam (0–23): jumlah perjalanan, median tarif, median durasi.
   - Peringkat rute dengan selisih median terbesar (`HAVING COUNT(*) >= n_minimum`), memakai `ORDER BY ... LIMIT` untuk tabel berpaginasi.
   - `JOIN` dengan tabel zona agar ID lokasi tampil sebagai nama zona dan borough.
@@ -78,7 +80,7 @@ Dijalankan sekali oleh skrip persiapan (`scripts/prepare_data.py`) memakai LazyF
 - Validasi dan casting tipe: timestamp, ID zona ke `Int16`, serta uang, jarak, dan durasi ke
   `Float32` untuk menghemat ruang (sudah diterapkan di kode; menghemat sekitar 14 MB).
 - Filter waktu: hanya `tpep_pickup_datetime` antara 2026-01-01 00:00 dan 2026-01-31 23:59:59.
-- Fitur turunan: `durasi_menit`, `jam_pickup`, `hari_minggu`, `jenis_hari` (hari kerja / akhir pekan), `is_jam_sibuk`.
+- Fitur turunan: `durasi_menit`, `kecepatan_mph`, `tarif_per_mil`, `jam_pickup`, `hari_minggu`, `jenis_hari` (hari kerja / akhir pekan), `is_jam_padat`.
 - Kolom `is_valid` yang menandai baris tidak valid (lihat aturan di 4.4). Baris tidak valid tidak dihapus agar persentasenya bisa ditampilkan, tetapi dikecualikan dari perbandingan median.
 - Menulis Parquet olahan yang hanya berisi kolom kerja.
 - Di sisi dashboard, Polars juga dipakai untuk moving average per jam (`hitung_moving_average_polars`) dan deteksi pencilan IQR (`deteksi_anomali_iqr_polars`) pada hasil agregasi yang sudah kecil.
@@ -93,7 +95,11 @@ Dijalankan sekali oleh skrip persiapan (`scripts/prepare_data.py`) memakai LazyF
 ### 4.4 Aturan Pengolahan & Kualitas Data
 - **Rentang tanggal:** berdasarkan waktu penjemputan, Januari 2026 saja.
 - **Ditandai tidak valid** (`is_valid = false`) jika salah satu berlaku: durasi ≤ 0 menit atau > 180 menit, `trip_distance` ≤ 0 atau > 100 mil, `fare_amount` ≤ 0 atau `total_amount` ≤ 0 (data memang berisi nilai negatif, misalnya `fare_amount` minimum −2.555,2), atau zona tidak dikenal (ID 264/265). Ambang ini usulan awal dan dapat diubah setelah eksplorasi.
-- **Jam sibuk (usulan, perlu keputusan tim):** hari kerja pukul 07:00–09:59 dan 16:00–19:59. Akhir pekan tidak memiliki jam sibuk pada definisi ini, sehingga perbandingan akhir pekan dapat memakai siang (11:00–18:59) vs lainnya.
+- **Jam padat (sudah final, diturunkan dari data):** hari kerja **08:00–19:59**, akhir pekan **11:00–20:59**. Aturan penentuannya: jam padat adalah jam yang kecepatan median perjalanannya berada di bawah median hari itu (hari kerja 9,08 mph, akhir pekan 10,22 mph). Kolomnya bernama `is_jam_padat`.
+
+  Definisi ini menggantikan usulan awal "jam sibuk" pagi 07:00–09:59 dan sore 16:00–19:59, yang tidak lolos uji. Pukul 07:00 bergerak 10,51 mph sementara pukul 15:00 hanya 7,69 mph. Bahkan jendela surcharge resmi TLC (16:00–19:59) ketika dibandingkan dengan siang hari kerja (10:00–15:59) justru **0,87 menit lebih cepat** per rute, dengan hanya 28,5% rute yang lebih lama. Dibandingkan per rute pada ambang 30 perjalanan, definisi baru jauh lebih tajam: hari kerja +4,68 menit dengan 98,1% rute lebih lama, akhir pekan +3,46 menit dengan 98,8% rute lebih lama, berbanding +2,18 menit dan 84,6% pada definisi lama.
+
+- **Metrik tarif utama (sudah final): `fare_amount`.** `total_amount` tersedia sebagai pilihan tetapi bukan angka utama, karena kolom `extra` pada data mentah melonjak dari sekitar 0,65 USD menjadi sekitar 2,4 USD persis pada 16:00–19:59 hari kerja akibat surcharge resmi TLC. Memakai `total_amount` membuat kesimpulan "jam padat lebih mahal" benar dengan sendirinya (93,8% rute, berbanding 53,5% dengan `fare_amount`).
 - **Ukuran sampel:** jumlah perjalanan per kelompok selalu ditampilkan. Rute dengan kurang dari 30 perjalanan per kelompok tidak dimasukkan ke peringkat selisih.
 
 ### 4.5 Strategi Penyediaan Data untuk Deployment
@@ -113,24 +119,22 @@ akan hidup tanpa data sama sekali.
    kueri dan UI.
 
 2. **Lapis agregat ikut dibawa repo.** `scripts/aggregate_data.py` menghasilkan
-   lima tabel di `data/aggregated/` dengan total sekitar **5,7 MB**, yaitu 6%
-   dari berkas barisnya. Seluruh kartu KPI, grafik per jam, peta zona, dan tabel
-   rute pada rencana tampilan di bagian 5 bisa dilayani dari sini. Karena
-   sekecil itu, berkas ini dikecualikan di `.gitignore` dan ikut ter-commit,
-   sehingga Space tidak perlu mengunduh apa pun saat start dan cold start tidak
-   menanggung ongkos unduhan. Ini juga penerapan langsung prinsip "data seukuran
-   grafik": yang dikirim ke browser selalu hasil agregasi, tidak pernah 3,7 juta
-   baris.
+   lima tabel di `data/aggregated/` dengan total sekitar **8,7 MB**, yaitu 9%
+   dari berkas barisnya. Karena sekecil itu, berkas ini dikecualikan di
+   `.gitignore` dan ikut ter-commit, sehingga Space tidak perlu mengunduh apa pun
+   saat start dan cold start tidak menanggung ongkos unduhan. Ini penerapan
+   langsung prinsip "data seukuran grafik": yang dikirim ke browser selalu hasil
+   agregasi, tidak pernah 3,7 juta baris.
 
-3. **Lapis baris mentah menyusul bila perlu.** Hanya fitur yang benar-benar
-   butuh baris per perjalanan, misalnya box plot distribusi di Tab 2, yang
-   menyentuh `trips_clean.parquet`. Bila fitur itu jadi dipakai, berkasnya
-   diunggah ke HuggingFace Dataset repo milik tim dan ditarik lewat
-   `hf_hub_download` dengan revisi dikunci — mekanisme yang sama persis dengan
-   `scripts/download_data.py`. `src/data.py` sudah menyiapkan jalurnya lewat
-   variabel lingkungan `ABD_HF_DATA_REPO` dan `ABD_HF_DATA_REVISION`. Unduhan
-   itu dilakukan **saat build image**, bukan saat startup, supaya tidak dibayar
-   ulang setiap kali Space restart.
+3. **Seluruh tampilan dashboard dilayani lapis agregat, termasuk box plot.**
+   Box plot hanya membutuhkan lima angka, bukan jutaan baris, sehingga `agg_rute`
+   menyimpan persentil 10, 25, 75, dan 90 untuk durasi dan tarif. Tambahan itu
+   berharga 2,3 MB dan menghapus satu-satunya alasan membawa berkas 93 MB ke
+   deployment. Akibatnya **tidak ada HuggingFace Dataset repo yang perlu dibuat,
+   Dockerfile tidak perlu disentuh, dan tidak ada unduhan saat build maupun saat
+   start**. `src/data.py` tetap menyediakan `path_trips_penuh()` beserta jalur
+   unduh lewat `ABD_HF_DATA_REPO` dan `ABD_HF_DATA_REVISION`, tetapi itu untuk
+   analisis sekali jalan di laptop, bukan untuk dashboard.
 
 **Kenapa bukan cara lain.** Mengecilkan berkas barisnya tidak menyelesaikan
 masalah: Float32 menurunkannya dari 107 MB ke 93 MB, membuang kolom turunan ke
@@ -140,9 +144,12 @@ semangat aturan "jangan commit dataset". Menjalankan pembersihan saat build
 Docker membuat setiap rebuild mengunduh ulang 60 MB data mentah dan berisiko
 kehabisan waktu build.
 
-**Batas yang diterima.** Median tidak bisa dijumlahkan, sehingga median pada
-rentang tanggal sembarang yang dihitung dari `agg_rute_harian` bersifat
-hampiran. Rinciannya ada di `data/README.md` bagian Lapis Agregat.
+**Konsekuensi untuk rancangan tampilan.** Median tidak bisa dijumlahkan, jadi
+dashboard tidak menyediakan slider rentang tanggal sembarang. KPI dan perbandingan
+jam padat selalu mencakup seluruh Januari 2026 dan dibaca dari `agg_rute`, sedangkan
+tren harian dibaca per hari dari `agg_rute_harian` dan `agg_jam`. Dengan begitu
+tidak ada satu pun angka hampiran di dashboard, dan setiap angka bisa dipertanggungjawabkan
+saat presentasi. Rinciannya di `data/README.md` bagian Lapis Agregat.
 
 ---
 
@@ -151,14 +158,14 @@ hampiran. Rinciannya ada di `data/README.md` bagian Lapis Agregat.
 Alur halaman: **Filter → kartu indikator → visual utama → tabel rincian**
 
 1. **Header & Key Metrics KPI:**
-   - 4 kartu metrik: jumlah perjalanan valid, median tarif, median durasi (menit), dan persentase baris tidak valid. Kartu tarif dan durasi menampilkan delta jam sibuk vs jam lengang.
+   - 4 kartu metrik: jumlah perjalanan valid, median `fare_amount`, median durasi (menit), dan persentase baris tidak valid. Kartu tarif dan durasi menampilkan delta jam padat vs jam lengang. Seluruhnya mencakup Januari 2026 penuh.
 2. **Filter Interaktif (Sidebar):**
-   - Zona asal dan zona tujuan (selectbox dengan nama zona, opsi "Semua"), jenis hari (hari kerja / akhir pekan / semua), metrik tarif (`fare_amount` atau `total_amount`), dan slider rentang tanggal dalam Januari 2026.
+   - Zona asal dan zona tujuan (selectbox dengan nama zona, opsi "Semua"), jenis hari (hari kerja / akhir pekan / semua), dan metrik tarif (`fare_amount` sebagai bawaan, `total_amount` sebagai pembanding). **Tidak ada slider rentang tanggal**, dengan alasan di bagian 4.5.
 3. **Panel Visualisasi Utama:**
-   - **Tab 1 — Pola per Jam:** line chart jumlah perjalanan, median tarif, dan median durasi per jam (0–23), dengan area jam sibuk diberi warna latar dan moving average.
-   - **Tab 2 — Perbandingan Rute:** bar chart berdampingan median tarif dan durasi jam sibuk vs jam lengang untuk rute terpilih, plus box plot distribusinya dan jumlah perjalanan per kelompok.
+   - **Tab 1 — Pola per Jam:** line chart jumlah perjalanan, median tarif, median durasi, dan kecepatan median per jam (0–23), dengan area jam padat diberi warna latar dan moving average. Grafik kecepatan inilah yang memperlihatkan dasar penentuan jam padat.
+   - **Tab 2 — Perbandingan Rute:** bar chart berdampingan median tarif dan durasi jam padat vs jam lengang untuk rute terpilih, plus box plot distribusinya (digambar dari kolom persentil `agg_rute`, bukan dari baris mentah) dan jumlah perjalanan per kelompok.
    - **Tab 3 — Peta Zona:** choropleth zona taksi NYC berdasarkan jumlah penjemputan atau median durasi (opsional, memakai shapefile/GeoJSON zona TLC).
-   - **Tab 4 — Tabel Rincian Rute:** tabel berpaginasi berisi rute dengan selisih median terbesar (zona asal, zona tujuan, n jam sibuk, n jam lengang, median masing-masing, selisih), dengan tombol download ringkasan CSV.
+   - **Tab 4 — Tabel Rincian Rute:** tabel berpaginasi berisi rute dengan selisih median terbesar (zona asal, zona tujuan, n jam padat, n jam lengang, median masing-masing, selisih), dengan tombol download ringkasan CSV.
 
 ```
 +-------------------------------------------------------------+

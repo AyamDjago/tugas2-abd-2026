@@ -3,7 +3,7 @@
 **Mata Kuliah:** Analisis Big Data  
 **Target Check-in:** Pertemuan 10 (Diumumkan Pertemuan 8, repositori dibagikan Pertemuan 9)  
 **Nama Tim:** [Tuliskan Nama Tim]  
-**Topik / Judul Produk Data:** Dashboard Audit Tarif dan Durasi Rute Taksi Kuning NYC (Januari 2026)  
+**Topik / Judul Produk Data:** Dashboard Audit Tarif dan Durasi Rute Taksi Kuning NYC (Januari 2026)
 
 ---
 
@@ -27,6 +27,43 @@ Setelah menggunakan dashboard, pengguna dapat:
 - Mengetahui berapa persen perjalanan yang ditandai tidak valid, sehingga kualitas data ikut terlihat.
 
 **Skenario demo:** Pengguna memilih zona asal, zona tujuan, dan jenis hari. Dashboard menampilkan median tarif dan durasi untuk jam padat dan jam lengang pada rute tersebut, beserta jumlah perjalanan di tiap kelompok. Contoh nyata dari data: rute JFK Airport menuju Times Sq/Theatre District pada hari kerja bermedian 40,0 menit saat lengang dan 58,3 menit saat padat.
+
+### 1.4 Pertanyaan Analitik yang Dijawab Dashboard
+1. Berapa jumlah perjalanan valid pada rute yang dipilih selama Januari 2026?
+2. Berapa median tarif dan durasi pada rute tersebut, dengan `fare_amount` sebagai metrik tarif utama?
+3. Bagaimana jumlah perjalanan, median tarif, median durasi, dan median kecepatan berubah menurut jam penjemputan?
+4. Pada rute yang sama, bagaimana median tarif dan durasi berbeda antara jam padat dan jam lengang?
+5. Apakah perbedaan jam padat dan lengang berubah antara hari kerja dan akhir pekan?
+6. Rute mana yang memiliki selisih median tarif atau durasi terbesar, setelah memenuhi jumlah sampel minimum pada kedua kelompok?
+7. Berapa jumlah perjalanan valid dan tidak valid serta persentasenya?
+
+### 1.5 Rencana Kueri dan Keluaran Analitik (Peran B)
+
+| Analisis | Sumber agregat | Filter atau pengelompokan | Keluaran kueri |
+|----------|-----------------|---------------------------|----------------|
+| KPI Januari | `rute`, `kualitas` | Seluruh Januari 2026 | Jumlah perjalanan valid; median tarif/durasi yang tersedia pada grain data; jumlah dan persentase perjalanan tidak valid |
+| Perbandingan satu rute | `rute` | Zona asal/tujuan dan jenis hari; bandingkan `is_jam_padat` benar/salah | Nama zona, jumlah perjalanan per kelompok, median tarif dan durasi, serta persentil untuk box plot |
+| Peringkat rute | `rute` | Pasangan zona dan jenis hari; minimal 30 perjalanan pada tiap kelompok kepadatan | Jumlah sampel, median tarif/durasi per kelompok, selisih median bertanda dan absolut |
+| Tren harian rute | `rute_harian` | Tanggal, pasangan zona, dan kelompok kepadatan | Tanggal, jumlah perjalanan, median tarif dan durasi per hari |
+| Pola per jam | `jam` | Tanggal, jam penjemputan, jenis hari, dan kepadatan | Jumlah perjalanan, median tarif/durasi, dan median kecepatan |
+| Kualitas data | `kualitas` | Seluruh baris, sebelum filter validitas | Jumlah total, valid, tidak valid, dan persentasenya |
+
+Path setiap berkas diambil melalui `src.data.path_agregat(nama)`. Kueri membaca agregat yang sudah disiapkan, memakai `fare_amount` sebagai pilihan tarif utama, dan tidak membuat median baru dari nilai median kelompok. Dashboard tidak menyediakan slider rentang tanggal karena agregat rute berisi ringkasan Januari penuh dan median tidak dapat digabungkan dengan tepat antar tanggal.
+
+**Catatan kontrak KPI:** `agg_rute` menyimpan median per rute, jenis hari, dan status kepadatan. Dari grain ini jumlah perjalanan valid Januari dapat dijumlahkan tepat, tetapi median tarif atau durasi untuk seluruh perjalanan Januari tidak dapat dihitung ulang secara tepat. Jangan memakai median dari kolom median sebagai KPI global. Jika KPI median global tetap diperlukan, pipeline perlu menyediakan agregat KPI khusus yang menghitung median langsung dari seluruh baris valid.
+
+**Pengukuran waktu kueri (lokal):** Pengukuran dilakukan pada berkas agregat final dengan koneksi DuckDB in-memory. Setiap kueri dijalankan lima kali; angka di bawah adalah median waktu dinding termasuk konversi hasil ke Polars. Hasil bersifat indikatif untuk lingkungan lokal ini, bukan jaminan waktu di server deployment.
+
+| Kueri | Parameter contoh | Baris hasil | Median waktu (ms) |
+|-------|------------------|------------:|-----------------:|
+| Ringkasan rute | Asal 161, tujuan 236 | 4 | 12.19 |
+| Perbandingan jam rute | Asal 161, tujuan 236, hari kerja | 2 | 11.91 |
+| Peringkat rute | Asal 161, tujuan 236 | 2 | 13.16 |
+| Pola per jam | 15 Januari 2026 | 24 | 2.20 |
+| Tren harian rute | Asal 161, tujuan 236 | 62 | 5.33 |
+| Ringkasan kualitas | Seluruh Januari | 1 | 2.13 |
+
+Pilihan zona (260 baris) dibaca terpisah untuk mengisi filter dashboard.
 
 ---
 
@@ -60,20 +97,20 @@ flowchart TD
     H --> I[HuggingFace Spaces Live Web App<br/>Docker, port 8501]
 ```
 
-Urutan pemrosesan: Polars dipakai sekali di tahap persiapan (offline / saat build) untuk membersihkan data dan menulis Parquet olahan. DuckDB kemudian membaca Parquet olahan itu setiap kali pengguna mengubah filter, dan Streamlit menyimpan hasil kuerinya di cache.
+Urutan pemrosesan: Polars membersihkan data, lalu DuckDB membuat lima berkas agregat. Dashboard membaca berkas agregat melalui `src.data.path_agregat(nama)`. DuckDB menerapkan filter pada agregat dan Streamlit menyimpan hasil kueri ringkas di cache.
 
 ---
 
 ## 4. Rencana Pemrosesan Data & Strategi Caching
 
 ### 4.1 Peran DuckDB (SQL Engine)
-- **Pembacaan data:** DuckDB membaca langsung `data/processed/trips_clean.parquet` dengan `read_parquet()` tanpa memuat seluruh file ke memori Python. Hanya kolom yang dipakai kueri yang dibaca (projection pushdown) dan filter zona/jenis hari didorong ke pemindaian (filter pushdown).
-- **Operasi analitik berat yang didelegasikan ke DuckDB:**
-  - `median()` / `quantile_cont()` tarif dan durasi per rute, dikelompokkan jam padat vs jam lengang dan hari kerja vs akhir pekan. Dijalankan sekali di `scripts/aggregate_data.py`, hasilnya dipakai berulang oleh dashboard.
-  - Agregasi per jam (0–23): jumlah perjalanan, median tarif, median durasi.
-  - Peringkat rute dengan selisih median terbesar (`HAVING COUNT(*) >= n_minimum`), memakai `ORDER BY ... LIMIT` untuk tabel berpaginasi.
-  - `JOIN` dengan tabel zona agar ID lokasi tampil sebagai nama zona dan borough.
-- Fungsi di `src/queries.py` diadaptasi dari template (`query_agregasi_temporal`, `query_top_n`, dll.) dengan kolom taksi menggantikan `nilai_metrik` / `wilayah`.
+- **Pembacaan data:** dashboard membaca `agg_rute`, `agg_rute_harian`, `agg_jam`, `agg_zona`, dan `agg_kualitas` sebagai Parquet melalui `path_agregat()` di `src/data.py`. Kueri tidak membaca data perjalanan mentah.
+- **Operasi analitik di dashboard:**
+  - Filter pasangan zona dan jenis hari pada `agg_rute`, lalu tampilkan nilai median dan persentil yang sudah dihitung pipeline.
+  - Susun perbandingan jam padat dan lengang, serta peringkat rute dengan minimal 30 perjalanan valid per kelompok.
+  - Baca tren per hari dari `agg_rute_harian` dan `agg_jam`, serta hitung KPI kualitas dari seluruh baris di `agg_kualitas`.
+  - Urutkan dan batasi tabel hasil dengan `ORDER BY ... LIMIT`.
+- Median dan persentil dibuat sekali oleh `scripts/aggregate_data.py`. Kueri dashboard tidak menghitung median baru dari median kelompok, dan tidak memerlukan join tabel zona karena nama zona serta borough sudah ada di agregat.
 
 ### 4.2 Peran Polars (Transformasi Data)
 Dijalankan sekali oleh skrip persiapan (`scripts/prepare_data.py`) memakai LazyFrame + `sink_parquet`:
@@ -176,7 +213,7 @@ Alur halaman: **Filter → kartu indikator → visual utama → tabel rincian**
 | Metrik tarif   |  Tab: Pola per Jam | Perbandingan Rute |    |
 |  (o) fare      |       Peta Zona | Tabel Rincian             |
 |  ( ) total     |  [ grafik utama ]                           |
-| Tanggal [==]   |  [ tabel rute berpaginasi ]                 |
+|              |  [ tabel rute berpaginasi ]                 |
 +-------------------------------------------------------------+
 ```
 

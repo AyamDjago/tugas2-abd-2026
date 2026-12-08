@@ -52,6 +52,19 @@ Path setiap berkas diambil melalui `src.data.path_agregat(nama)`. Kueri membaca 
 
 **Catatan kontrak KPI:** `agg_rute` menyimpan median per rute, jenis hari, dan status kepadatan. Dari grain ini jumlah perjalanan valid Januari dapat dijumlahkan tepat, tetapi median tarif atau durasi untuk seluruh perjalanan Januari tidak dapat dihitung ulang secara tepat. Jangan memakai median dari kolom median sebagai KPI global. Jika KPI median global tetap diperlukan, pipeline perlu menyediakan agregat KPI khusus yang menghitung median langsung dari seluruh baris valid.
 
+**Pengukuran waktu kueri (lokal):** Pengukuran dilakukan pada berkas agregat final dengan koneksi DuckDB in-memory. Setiap kueri dijalankan lima kali; angka di bawah adalah median waktu dinding termasuk konversi hasil ke Polars. Hasil bersifat indikatif untuk lingkungan lokal ini, bukan jaminan waktu di server deployment.
+
+| Kueri | Parameter contoh | Baris hasil | Median waktu (ms) |
+|-------|------------------|------------:|-----------------:|
+| Ringkasan rute | Asal 161, tujuan 236 | 4 | 12.19 |
+| Perbandingan jam rute | Asal 161, tujuan 236, hari kerja | 2 | 11.91 |
+| Peringkat rute | Asal 161, tujuan 236 | 2 | 13.16 |
+| Pola per jam | 15 Januari 2026 | 24 | 2.20 |
+| Tren harian rute | Asal 161, tujuan 236 | 62 | 5.33 |
+| Ringkasan kualitas | Seluruh Januari | 1 | 2.13 |
+
+Pilihan zona (260 baris) dibaca terpisah untuk mengisi filter dashboard.
+
 ---
 
 ## 2. Sumber Dataset & Skala Data

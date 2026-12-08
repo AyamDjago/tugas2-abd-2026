@@ -18,7 +18,8 @@ def _execute_to_polars(
     params: Optional[Sequence[object]] = None,
 ) -> pl.DataFrame:
     """Jalankan kueri parametrik dan ubah hasilnya ke Polars."""
-    result = con.execute(sql, list(params or []))
+    cursor = con.cursor()
+    result = cursor.execute(sql, list(params or []))
     try:
         return result.pl()
     except AttributeError:
@@ -193,6 +194,8 @@ def query_perbandingan_jam_rute(
 
 def query_peringkat_selisih_rute(
     con: duckdb.DuckDBPyConnection,
+    zona_asal: Optional[Sequence[int]] = None,
+    zona_tujuan: Optional[Sequence[int]] = None,
     jenis_hari: Optional[Sequence[JenisHari]] = None,
     metrik_tarif: MetrikTarif = "fare_amount",
     min_per_kelompok: int = 30,
@@ -208,7 +211,11 @@ def query_peringkat_selisih_rute(
         raise ValueError("min_per_kelompok minimal 1.")
     if limit < 1:
         raise ValueError("limit harus lebih besar dari 0.")
-    conditions, params = _filter_rute(jenis_hari=jenis_hari)
+    conditions, params = _filter_rute(
+        zona_asal=zona_asal,
+        zona_tujuan=zona_tujuan,
+        jenis_hari=jenis_hari,
+    )
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     params.extend([min_per_kelompok, min_per_kelompok, limit])
     sql = f"""
@@ -254,6 +261,20 @@ def query_peringkat_selisih_rute(
         LIMIT ?
     """
     return _execute_to_polars(con, sql, [_path_agregat("rute"), *params])
+
+
+def query_daftar_zona(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
+    """Ambil pilihan zona asal/tujuan dari nama zona pada agregat rute."""
+    sql = """
+        SELECT DISTINCT pulocationid AS zona_id, pu_borough AS borough, pu_zone AS zona
+        FROM read_parquet(?)
+        UNION
+        SELECT DISTINCT dolocationid AS zona_id, do_borough AS borough, do_zone AS zona
+        FROM read_parquet(?)
+        ORDER BY borough, zona
+    """
+    path = _path_agregat("rute")
+    return _execute_to_polars(con, sql, [path, path])
 
 
 def query_agregasi_per_jam(

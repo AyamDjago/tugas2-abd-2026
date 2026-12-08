@@ -192,30 +192,33 @@ saat presentasi. Rinciannya di `data/README.md` bagian Lapis Agregat.
 
 ## 5. Rencana Tampilan Dashboard (Wireframe & Fitur UI)
 
-Alur halaman: **Filter → kartu indikator → visual utama → tabel rincian**
+```text
++-----------------------------------------------------------------------------------+
+| [SIDEBAR: FILTER]            |  DASHBOARD AUDIT TARIF & DURASI RUTE TAKSI NYC     |
+|                              |  Periode: Januari 2026                             |
+| - Rentang Tanggal            +----------------------------------------------------+
+| - Kategori Jam Sibuk         | [KPI 1]        [KPI 2]       [KPI 3]      [KPI 4]  |
+|   (Sibuk / Lengang / Semua)  | Total Trip     Median Tarif  Median       Median   |
+| - Zona Asal (PULocationID)   | Valid          (fare_amount) Durasi       Total    |
+| - Zona Tujuan (DOLocationID) |                              (Menit)      Bayar    |
+|                              +----------------------------------------------------+
+| [Tombol: Terapkan Filter]    | [Tab 1: Audit Rute] [Tab 2: Jam Sibuk] [Tab 3: Data]|
+| *(Dibungkus st.form)*        |                                                    |
+|                              |  +----------------------------------------------+  |
+|                              |  | Grafik Utama (Plotly Interactive Chart)      |  |
+|                              |  | - Bar/Scatter Perbandingan Tarif vs Durasi   |  |
+|                              |  | - Box Plot Distribusi Jam Sibuk vs Lengang   |  |
+|                              |  +----------------------------------------------+  |
++-----------------------------------------------------------------------------------+
 
 1. **Header & Key Metrics KPI:**
-   - 4 kartu metrik: jumlah perjalanan valid, median `fare_amount`, median durasi (menit), dan persentase baris tidak valid. Kartu tarif dan durasi menampilkan delta jam padat vs jam lengang. Seluruhnya mencakup Januari 2026 penuh.
+   - 4 Kartu metrik ringkasan (st.metric) di bagian atas: Total Perjalanan Valid, Median Tarif Argo (fare_amount), Median Durasi Perjalanan (menit), dan Median Total Pembayaran (total_amount) sebagai pembanding.
 2. **Filter Interaktif (Sidebar):**
-   - Zona asal dan zona tujuan (selectbox dengan nama zona, opsi "Semua"), jenis hari (hari kerja / akhir pekan / semua), dan metrik tarif (`fare_amount` sebagai bawaan, `total_amount` sebagai pembanding). **Tidak ada slider rentang tanggal**, dengan alasan di bagian 4.5.
+   - Kontrol filter terpusat di st.sidebar yang dibungkus dalam st.form (agar memicu satu kali rerun saat tombol ditekan): pemilih rentang tanggal (1–31 Januari 2026), filter kategori jam sibuk (hari kerja 07:00–10:00 & 16:00–20:00 vs lengang), serta filter zona asal (PULocationID) dan zona tujuan (DOLocationID).
 3. **Panel Visualisasi Utama:**
-   - **Tab 1 — Pola per Jam:** line chart jumlah perjalanan, median tarif, median durasi, dan kecepatan median per jam (0–23), dengan area jam padat diberi warna latar dan moving average. Grafik kecepatan inilah yang memperlihatkan dasar penentuan jam padat.
-   - **Tab 2 — Perbandingan Rute:** bar chart berdampingan median tarif dan durasi jam padat vs jam lengang untuk rute terpilih, plus box plot distribusinya (digambar dari kolom persentil `agg_rute`, bukan dari baris mentah) dan jumlah perjalanan per kelompok.
-   - **Tab 3 — Peta Zona:** choropleth zona taksi NYC berdasarkan jumlah penjemputan atau median durasi (opsional, memakai shapefile/GeoJSON zona TLC).
-   - **Tab 4 — Tabel Rincian Rute:** tabel berpaginasi berisi rute dengan selisih median terbesar (zona asal, zona tujuan, n jam padat, n jam lengang, median masing-masing, selisih), dengan tombol download ringkasan CSV.
-
-```
-+-------------------------------------------------------------+
-| Sidebar        |  Audit Tarif & Durasi Rute Taksi NYC        |
-| Zona asal  [v] |  [Perjalanan] [Median tarif] [Median durasi]|
-| Zona tujuan[v] |  [% tidak valid]                            |
-| Jenis hari [v] |---------------------------------------------|
-| Metrik tarif   |  Tab: Pola per Jam | Perbandingan Rute |    |
-|  (o) fare      |       Peta Zona | Tabel Rincian             |
-|  ( ) total     |  [ grafik utama ]                           |
-|              |  [ tabel rute berpaginasi ]                 |
-+-------------------------------------------------------------+
-```
+   - **Tab 1 — Audit Tarif & Durasi per Rute:** Bar chart rute terpadat (minimal 30 perjalanan) dan scatter plot hubungan durasi terhadap median tarif untuk mendeteksi anomali tarif rute.
+   - **Tab 2 — Perbandingan Jam Sibuk vs Lengang:** Box plot distribusi tarif dan durasi antara jam sibuk hari kerja dan jam lengang, disertai tren harian Januari 2026.
+   - **Tab 3 — Tabel Data Detail:** Tampilan cuplikan ringkasan agregasi per rute (st.dataframe dengan LIMIT) beserta opsi unduh ringkasan CSV (st.download_button).
 
 ---
 

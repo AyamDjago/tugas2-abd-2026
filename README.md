@@ -1,8 +1,8 @@
 ---
-title: Dashboard Analitik Big Data
-emoji: 📊
-colorFrom: blue
-colorTo: green
+title: Dashboard Audit Tarif & Durasi Taksi NYC
+emoji: 🚕
+colorFrom: yellow
+colorTo: blue
 sdk: docker
 app_port: 8501
 pinned: false
@@ -86,7 +86,7 @@ Identitas lengkap (nama, NIM, akun GitHub) dicantumkan di [`identitas.md`](ident
 |:--:|------|--------------------------|
 | 1 | [Nama Mahasiswa 1] | Lead Architect / Data Pipeline |
 | 2 | [Nama Mahasiswa 2] | Backend Query / DuckDB Engine |
-| 3 | [Nama Mahasiswa 3] | Frontend Streamlit / Visualisasi |
+| 3 | [Muhammad Hilman Al Hazmi] | Frontend Streamlit / Visualisasi |
 
 ---
 

@@ -176,14 +176,20 @@ zone_labels = {"Semua zona": None}
 zone_labels.update({_format_zone_label(row): int(row["zona_id"]) for row in zones})
 
 with st.sidebar:
-    st.header("Filter")
-    origin_label = st.selectbox("Zona asal", list(zone_labels), index=0)
-    destination_label = st.selectbox("Zona tujuan", list(zone_labels), index=0)
-    day_label = st.selectbox("Jenis hari", ["Semua", "Hari kerja", "Akhir pekan"])
-    metric_label = st.radio(
-        "Metrik tarif",
-        ["Tarif argo", "Total dibayar"],
-        horizontal=True,
+    st.header("Filter Audit")
+    with st.form("form_filter"):
+        origin_label = st.selectbox("Zona asal", list(zone_labels), index=0)
+        destination_label = st.selectbox("Zona tujuan", list(zone_labels), index=0)
+        day_label = st.selectbox("Jenis hari", ["Semua", "Hari kerja", "Akhir pekan"])
+        metric_label = st.radio(
+            "Metrik tarif",
+            ["Tarif argo", "Total dibayar"],
+            horizontal=True,
+        )
+        st.form_submit_button("Terapkan Filter", type="primary", use_container_width=True)
+    st.caption(
+        "Tip: Pilih Zona asal, Zona tujuan, dan Jenis hari spesifik lalu tekan "
+        "**Terapkan Filter** untuk melihat KPI median rute pada jam padat."
     )
 
 origin_id = zone_labels[origin_label]
@@ -216,18 +222,29 @@ if day_type is not None and selected_route_rows.height:
         busy_row = matches.row(0, named=True)
 
 kpi_trip, kpi_fare, kpi_duration, kpi_quality = st.columns(4)
-kpi_trip.metric("Perjalanan valid · filter", f"{valid_trip_count:,}")
+kpi_trip.metric(
+    "Perjalanan valid (filter)",
+    f"{valid_trip_count:,}",
+    border=True,
+    help="Total perjalanan valid pada Januari 2026 sesuai filter zona dan jenis hari yang dipilih.",
+)
 kpi_fare.metric(
-    f"Median {metric_label.lower()} · rute padat",
-    format_usd(float(busy_row["median_tarif"])) if busy_row else "Pilih satu rute & hari",
+    f"Median {metric_label.lower()} (jam padat)",
+    format_usd(float(busy_row["median_tarif"])) if busy_row else "Pilih rute & hari",
+    border=True,
+    help="Median tarif pada jam padat untuk kombinasi satu zona asal, zona tujuan, dan jenis hari.",
 )
 kpi_duration.metric(
-    "Median durasi · rute padat",
-    f"{float(busy_row['median_durasi_menit']):.1f} menit" if busy_row else "Pilih satu rute & hari",
+    "Median durasi (jam padat)",
+    f"{float(busy_row['median_durasi_menit']):.1f} mnt" if busy_row else "Pilih rute & hari",
+    border=True,
+    help="Median waktu tempuh (menit) pada jam padat untuk kombinasi satu rute dan jenis hari.",
 )
 kpi_quality.metric(
-    "Perjalanan tidak valid · Januari",
+    "Data tidak valid (Januari)",
     f"{int(quality['jumlah_tidak_valid']):,} ({float(quality['persen_tidak_valid']):.1f}%)",
+    border=True,
+    help="Jumlah dan persentase baris anomali/tidak valid yang disaring pada tahap pembersihan data.",
 )
 
 tab_hourly, tab_route, tab_ranking = st.tabs(

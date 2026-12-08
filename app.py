@@ -456,6 +456,39 @@ with tab_route:
                     ),
                 },
             )
+            csv_rute = (
+                selected_route_rows.select(
+                    "label_hari",
+                    "kelompok_jam",
+                    "jumlah_perjalanan",
+                    "median_tarif",
+                    "median_durasi_menit",
+                )
+                .write_csv()
+                .encode("utf-8")
+            )
+            st.download_button(
+                "Unduh ringkasan rute sebagai CSV",
+                data=csv_rute,
+                file_name=f"audit_rute_{origin_id}_ke_{destination_id}.csv",
+                mime="text/csv",
+            )
+
+            padat_rows = selected_route_rows.filter(pl.col("is_jam_padat"))
+            lengang_rows = selected_route_rows.filter(~pl.col("is_jam_padat"))
+            if not padat_rows.is_empty() and not lengang_rows.is_empty():
+                med_padat = float(padat_rows["median_tarif"].mean())
+                med_lengang = float(lengang_rows["median_tarif"].mean())
+                selisih_tarif = med_padat - med_lengang
+                dur_padat = float(padat_rows["median_durasi_menit"].mean())
+                dur_lengang = float(lengang_rows["median_durasi_menit"].mean())
+                selisih_durasi = dur_padat - dur_lengang
+                arah_tarif = "lebih mahal" if selisih_tarif >= 0 else "lebih murah"
+                st.info(
+                    f"**Temuan Audit Rute:** Pada jam padat, rata-rata median {metric_label.lower()} "
+                    f"**{format_usd(abs(selisih_tarif))} {arah_tarif}** ({format_usd(med_padat)} vs {format_usd(med_lengang)}) "
+                    f"dengan selisih waktu tempuh **{selisih_durasi:+.1f} menit** dibandingkan jam lengang."
+                )
             duration_box, fare_box = _route_boxplot(selected_route_rows, metric)
             box_columns = st.columns(2)
             box_columns[0].plotly_chart(duration_box, width="stretch")
@@ -557,6 +590,16 @@ with tab_ranking:
             barmode="group",
             template="plotly_white",
             height=420,
+        )
+        top1 = top10_pd.iloc[0]
+        selisih_top1 = abs(
+            float(top1["median_tarif_jam_padat"]) - float(top1["median_tarif_jam_lengang"])
+        )
+        st.info(
+            f"**Selisih Tertinggi:** Rute **{top1['rute_label']}** mencatat perbedaan median "
+            f"{metric_label.lower()} terbesar sebesar **{format_usd(selisih_top1)}** "
+            f"({format_usd(float(top1['median_tarif_jam_padat']))} saat padat vs "
+            f"{format_usd(float(top1['median_tarif_jam_lengang']))} saat lengang)."
         )
         st.plotly_chart(fig_rank, width="stretch")
 

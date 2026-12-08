@@ -1,20 +1,19 @@
-from typing import Any, Union
-import duckdb
+from typing import Union
 import polars as pl
 
 
-def format_rupiah(nilai: Union[int, float]) -> str:
-    """Memformat nilai numerik menjadi representasi mata uang Rupiah Indonesia (Rp).
+def format_usd(nilai: Union[int, float]) -> str:
+    """Memformat nilai numerik sebagai dolar AS, misalnya ``$1,234.50``.
 
     Args:
         nilai: Angka numerik (integer atau float).
 
     Returns:
-        str: String terformat seperti 'Rp 1.500.000'.
+        str: Nilai dolar AS dengan dua angka desimal.
     """
     if nilai is None:
-        return "Rp 0"
-    return f"Rp {nilai:,.0f}".replace(",", ".")
+        return "$0.00"
+    return f"${nilai:,.2f}"
 
 
 def format_angka_ringkas(angka: Union[int, float]) -> str:

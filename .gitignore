@@ -19,6 +19,11 @@ data/processed/
 *.zip
 *.tar.gz
 !data/README.md
+# Tabel agregat kecil (total ~5 MB) sengaja ikut ter-commit: inilah yang
+# dipakai dashboard di HuggingFace Spaces, supaya tidak perlu mengunduh
+# berkas besar saat start. Lihat src/data.py.
+!data/aggregated/
+!data/aggregated/*.parquet
 
 # OS
 .DS_Store

@@ -1,145 +1,415 @@
+"""Dashboard audit tarif dan durasi rute taksi kuning NYC."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Optional
+
 import duckdb
-import polars as pl
 import plotly.express as px
 import plotly.graph_objects as go
+import polars as pl
 import streamlit as st
 
-# Konfigurasi Halaman Streamlit
+from src.queries import (
+    JenisHari,
+    MetrikTarif,
+    deteksi_anomali_iqr_polars,
+    hitung_moving_average_polars,
+    query_agregasi_per_jam,
+    query_daftar_zona,
+    query_peringkat_selisih_rute,
+    query_ringkasan_kualitas,
+    query_rute_taksi,
+    query_tren_harian_rute,
+)
+from src.utils import format_usd
+
 st.set_page_config(
-    page_title="Big Data Analytics Dashboard",
-    page_icon="📊",
+    page_title="Audit Taksi NYC",
+    page_icon="🚕",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-st.title("📊 Dashboard Analitik Big Data Indonesia")
-st.markdown("Produk Data Interaktif — Tugas 2 Kuliah Analisis Big Data")
 
-# --- Caching Data Pipeline dengan DuckDB ---
-@st.cache_data
-def load_and_aggregate_data():
-    con = duckdb.connect()
+@st.cache_resource
+def get_duckdb_connection() -> duckdb.DuckDBPyConnection:
+    """Sediakan satu koneksi DuckDB untuk aplikasi Streamlit."""
+    return duckdb.connect(database=":memory:")
 
-    # Query contoh menggunakan DuckDB in-memory / Parquet reader
-    # Mahasiswa mengganti path ini dengan dataset tim masing-masing
-    sql_query = """
-        SELECT
-            'Wilayah ' || (range % 5 + 1) AS wilayah,
-            range AS id,
-            DATE '2026-01-01' + INTERVAL (range % 365) DAYS AS tanggal,
-            ROUND(20.0 + (range % 15) * 1.1 + (range % 3), 2) AS nilai_metrik,
-            CASE WHEN range % 7 = 0 THEN 'Kategori A'
-                 WHEN range % 7 IN (1, 2) THEN 'Kategori B'
-                 ELSE 'Kategori C' END AS kategori
-        FROM range(50000);
-    """
-    try:
-        df_hasil = con.sql(sql_query).pl()
-    except (AttributeError, Exception):
-        df_hasil = pl.from_arrow(con.execute(sql_query).arrow())
-    return df_hasil
 
-df = load_and_aggregate_data()
+@st.cache_data(ttl=3600, max_entries=32, show_spinner=False)
+def cached_zone_options(_con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
+    return query_daftar_zona(_con)
 
-# --- Sidebar Filters ---
-st.sidebar.header("🔍 Filter Analisis")
 
-daftar_wilayah = sorted(df["wilayah"].unique().to_list())
-wilayah_terpilih = st.sidebar.multiselect(
-    "Pilih Wilayah:",
-    options=daftar_wilayah,
-    default=daftar_wilayah[:3]
+@st.cache_data(ttl=3600, max_entries=64, show_spinner=False)
+def cached_route_summary(
+    _con: duckdb.DuckDBPyConnection,
+    zona_asal: Optional[int],
+    zona_tujuan: Optional[int],
+    jenis_hari: Optional[JenisHari],
+    metrik_tarif: MetrikTarif,
+) -> pl.DataFrame:
+    return query_rute_taksi(
+        _con,
+        zona_asal=[zona_asal] if zona_asal is not None else None,
+        zona_tujuan=[zona_tujuan] if zona_tujuan is not None else None,
+        jenis_hari=[jenis_hari] if jenis_hari is not None else None,
+        metrik_tarif=metrik_tarif,
+    )
+
+
+@st.cache_data(ttl=3600, max_entries=64, show_spinner=False)
+def cached_route_ranking(
+    _con: duckdb.DuckDBPyConnection,
+    zona_asal: Optional[int],
+    zona_tujuan: Optional[int],
+    jenis_hari: Optional[JenisHari],
+    metrik_tarif: MetrikTarif,
+) -> pl.DataFrame:
+    return query_peringkat_selisih_rute(
+        _con,
+        zona_asal=[zona_asal] if zona_asal is not None else None,
+        zona_tujuan=[zona_tujuan] if zona_tujuan is not None else None,
+        jenis_hari=[jenis_hari] if jenis_hari is not None else None,
+        metrik_tarif=metrik_tarif,
+        min_per_kelompok=30,
+        limit=100,
+    )
+
+
+@st.cache_data(ttl=3600, max_entries=32, show_spinner=False)
+def cached_hourly_summary(
+    _con: duckdb.DuckDBPyConnection,
+    jenis_hari: Optional[JenisHari],
+    metrik_tarif: MetrikTarif,
+) -> pl.DataFrame:
+    return query_agregasi_per_jam(
+        _con,
+        jenis_hari=[jenis_hari] if jenis_hari is not None else None,
+        metrik_tarif=metrik_tarif,
+    )
+
+
+@st.cache_data(ttl=3600, max_entries=64, show_spinner=False)
+def cached_daily_route_trend(
+    _con: duckdb.DuckDBPyConnection,
+    zona_asal: int,
+    zona_tujuan: int,
+    jenis_hari: Optional[JenisHari],
+    metrik_tarif: MetrikTarif,
+) -> pl.DataFrame:
+    return query_tren_harian_rute(
+        _con,
+        zona_asal,
+        zona_tujuan,
+        jenis_hari=[jenis_hari] if jenis_hari is not None else None,
+        metrik_tarif=metrik_tarif,
+    )
+
+
+@st.cache_data(ttl=3600, max_entries=1, show_spinner=False)
+def cached_quality_summary(_con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
+    return query_ringkasan_kualitas(_con)
+
+
+def _format_zone_label(row: dict[str, object]) -> str:
+    return f"{row['borough']} · {row['zona']} (ID {row['zona_id']})"
+
+
+def _route_boxplot(
+    route_rows: pl.DataFrame,
+    metric: MetrikTarif,
+) -> tuple[go.Figure, go.Figure]:
+    duration_figure = go.Figure()
+    fare_figure = go.Figure()
+    for row in route_rows.to_dicts():
+        group_name = (
+            f"{row['jenis_hari'].replace('_', ' ').title()} · "
+            f"{'Padat' if row['is_jam_padat'] else 'Lengang'}"
+        )
+        duration_figure.add_trace(
+            go.Box(
+                name=group_name,
+                q1=[float(row["durasi_p25"])],
+                median=[float(row["median_durasi_menit"])],
+                q3=[float(row["durasi_p75"])],
+                lowerfence=[float(row["durasi_p10"])],
+                upperfence=[float(row["durasi_p90"])],
+                boxpoints=False,
+            )
+        )
+        if metric == "fare_amount":
+            fare_figure.add_trace(
+                go.Box(
+                    name=group_name,
+                    q1=[float(row["fare_p25"])],
+                    median=[float(row["median_tarif"])],
+                    q3=[float(row["fare_p75"])],
+                    lowerfence=[float(row["fare_p10"])],
+                    upperfence=[float(row["fare_p90"])],
+                    boxpoints=False,
+                )
+            )
+
+    duration_figure.update_layout(
+        title="Distribusi durasi rute terpilih",
+        yaxis_title="Menit",
+        template="plotly_white",
+    )
+    fare_figure.update_layout(
+        title="Distribusi tarif argo rute terpilih",
+        yaxis_title="USD",
+        template="plotly_white",
+    )
+    return duration_figure, fare_figure
+
+
+st.title("Audit Tarif dan Durasi Rute Taksi NYC")
+st.caption("Perjalanan taksi kuning · Januari 2026 · median dari data agregat tervalidasi")
+
+con = get_duckdb_connection()
+zones = cached_zone_options(con).to_dicts()
+zone_labels = {"Semua zona": None}
+zone_labels.update({_format_zone_label(row): int(row["zona_id"]) for row in zones})
+
+with st.sidebar:
+    st.header("Filter")
+    origin_label = st.selectbox("Zona asal", list(zone_labels), index=0)
+    destination_label = st.selectbox("Zona tujuan", list(zone_labels), index=0)
+    day_label = st.selectbox("Jenis hari", ["Semua", "Hari kerja", "Akhir pekan"])
+    metric_label = st.radio(
+        "Metrik tarif",
+        ["Tarif argo", "Total dibayar"],
+        horizontal=True,
+    )
+
+origin_id = zone_labels[origin_label]
+destination_id = zone_labels[destination_label]
+day_type: Optional[JenisHari] = {
+    "Semua": None,
+    "Hari kerja": "hari_kerja",
+    "Akhir pekan": "akhir_pekan",
+}[day_label]
+metric: MetrikTarif = "fare_amount" if metric_label == "Tarif argo" else "total_amount"
+
+with st.spinner("Membaca ringkasan perjalanan Januari..."):
+    route_rows = cached_route_summary(
+        con, origin_id, destination_id, day_type, metric
+    )
+    quality = cached_quality_summary(con).row(0, named=True)
+
+valid_trip_count = int(route_rows["jumlah_perjalanan"].sum() or 0)
+selected_route_rows = pl.DataFrame()
+if origin_id is not None and destination_id is not None:
+    selected_route_rows = route_rows.filter(
+        (pl.col("zona_asal_id") == origin_id)
+        & (pl.col("zona_tujuan_id") == destination_id)
+    )
+
+busy_row = None
+if day_type is not None and selected_route_rows.height:
+    matches = selected_route_rows.filter(pl.col("is_jam_padat"))
+    if matches.height:
+        busy_row = matches.row(0, named=True)
+
+kpi_trip, kpi_fare, kpi_duration, kpi_quality = st.columns(4)
+kpi_trip.metric("Perjalanan valid · filter", f"{valid_trip_count:,}")
+kpi_fare.metric(
+    f"Median {metric_label.lower()} · rute padat",
+    format_usd(float(busy_row["median_tarif"])) if busy_row else "Pilih satu rute & hari",
+)
+kpi_duration.metric(
+    "Median durasi · rute padat",
+    f"{float(busy_row['median_durasi_menit']):.1f} menit" if busy_row else "Pilih satu rute & hari",
+)
+kpi_quality.metric(
+    "Perjalanan tidak valid · Januari",
+    f"{int(quality['jumlah_tidak_valid']):,} ({float(quality['persen_tidak_valid']):.1f}%)",
 )
 
-daftar_kategori = sorted(df["kategori"].unique().to_list())
-kategori_terpilih = st.sidebar.multiselect(
-    "Pilih Kategori:",
-    options=daftar_kategori,
-    default=daftar_kategori
+tab_hourly, tab_route, tab_ranking = st.tabs(
+    ["Pola per jam", "Audit satu rute", "Peringkat rute"]
 )
 
-# Filter Dataframe menggunakan Polars
-df_terfilter = df.filter(
-    (pl.col("wilayah").is_in(wilayah_terpilih)) &
-    (pl.col("kategori").is_in(kategori_terpilih))
-)
-
-# --- KPI Metric Cards ---
-col1, col2, col3, col4 = st.columns(4)
-
-total_baris = df_terfilter.shape[0]
-rata_metrik = df_terfilter["nilai_metrik"].mean() if total_baris > 0 else 0.0
-maks_metrik = df_terfilter["nilai_metrik"].max() if total_baris > 0 else 0.0
-jumlah_wilayah = len(wilayah_terpilih)
-
-col1.metric("Total Data Terfilter", f"{total_baris:,}")
-col2.metric("Rata-rata Metrik", f"{rata_metrik:.2f}")
-col3.metric("Nilai Maksimum", f"{maks_metrik:.2f}")
-col4.metric("Wilayah Aktif", f"{jumlah_wilayah}")
-
-# --- Tab Layout ---
-tab1, tab2, tab3 = st.tabs(["📈 Analisis Temporal", "📊 Distribusi & Komposisi", "📋 Tabel Data"])
-
-with tab1:
-    st.subheader("Tren Waktu dan Rata-rata Bergerak")
-    if total_baris > 0:
-        # Agregasi Polars per tanggal
-        df_tren = (
-            df_terfilter
-            .group_by("tanggal")
-            .agg(
-                [
-                    pl.col("nilai_metrik").mean().round(2).alias("rata_nilai"),
-                    pl.len().alias("volume")
-                ]
-            )
-            .sort("tanggal")
-            .with_columns(
-                pl.col("rata_nilai").rolling_mean(window_size=7).round(2).alias("ma_7d")
-            )
-            .to_pandas()
-        )
-
-        fig_tren = go.Figure()
-        fig_tren.add_trace(
-            go.Scatter(
-                x=df_tren["tanggal"],
-                y=df_tren["rata_nilai"],
-                mode="lines",
-                name="Nilai Harian",
-                line=dict(color="#93c5fd", width=1)
-            )
-        )
-        fig_tren.add_trace(
-            go.Scatter(
-                x=df_tren["tanggal"],
-                y=df_tren["ma_7d"],
-                mode="lines",
-                name="Tren 7 Hari (MA)",
-                line=dict(color="#1d4ed8", width=2.5)
-            )
-        )
-        fig_tren.update_layout(
-            template="plotly_white",
-            hovermode="x unified",
-            xaxis=dict(rangeslider=dict(visible=True))
-        )
-        st.plotly_chart(fig_tren, use_container_width=True)
+with tab_hourly:
+    hourly_rows = cached_hourly_summary(con, day_type, metric)
+    available_dates = sorted(hourly_rows["tanggal"].unique().to_list())
+    if not available_dates:
+        st.info("Tidak ada data untuk filter hari yang dipilih.")
     else:
-        st.warning("Tidak ada data yang cocok dengan kombinasi filter terpilih.")
-
-with tab2:
-    st.subheader("Distribusi Nilai Berdasarkan Kategori")
-    if total_baris > 0:
-        fig_box = px.box(
-            df_terfilter.to_pandas(),
-            x="kategori",
-            y="nilai_metrik",
-            color="wilayah",
-            template="plotly_white"
+        selected_date: date = st.selectbox(
+            "Tanggal untuk profil per jam",
+            available_dates,
+            index=len(available_dates) - 1,
+            format_func=lambda value: value.strftime("%d %b %Y"),
         )
-        st.plotly_chart(fig_box, use_container_width=True)
+        daily_hours = hourly_rows.filter(pl.col("tanggal") == selected_date).sort("jam_pickup")
+        fare_trend = hitung_moving_average_polars(
+            daily_hours, col_name="median_tarif", window_size=3
+        )
+        duration_trend = hitung_moving_average_polars(
+            daily_hours, col_name="median_durasi_menit", window_size=3
+        )
+        fare_outliers = deteksi_anomali_iqr_polars(fare_trend, col_name="median_tarif")
+        volume_col, fare_col, duration_col = st.columns([1, 1, 1])
+        with volume_col:
+            fig_volume = px.bar(
+                daily_hours.to_pandas(),
+                x="jam_pickup",
+                y="jumlah_perjalanan",
+                color="is_jam_padat",
+                labels={"jam_pickup": "Jam penjemputan", "jumlah_perjalanan": "Perjalanan"},
+                title="Volume perjalanan",
+                template="plotly_white",
+            )
+            st.plotly_chart(fig_volume, use_container_width=True)
+        with fare_col:
+            fare_plot = fare_outliers.to_pandas()
+            fig_fare = go.Figure()
+            fig_fare.add_trace(go.Scatter(
+                x=fare_plot["jam_pickup"], y=fare_plot["median_tarif"],
+                mode="lines+markers", name="Median tarif",
+                marker={"color": ["#d94841" if value else "#2864a5" for value in fare_plot["is_outlier"]]},
+            ))
+            fig_fare.add_trace(go.Scatter(
+                x=fare_plot["jam_pickup"], y=fare_plot["ma_3"],
+                mode="lines", name="Rata-rata bergerak 3 jam",
+            ))
+            fig_fare.update_layout(
+                title=f"Median tarif · {metric_label.lower()}",
+                xaxis_title="Jam penjemputan", yaxis_title="USD", template="plotly_white",
+            )
+            st.plotly_chart(fig_fare, use_container_width=True)
+        with duration_col:
+            duration_plot = duration_trend.to_pandas()
+            fig_duration = go.Figure()
+            fig_duration.add_trace(go.Scatter(
+                x=duration_plot["jam_pickup"], y=duration_plot["median_durasi_menit"],
+                mode="lines+markers", name="Median durasi",
+            ))
+            fig_duration.add_trace(go.Scatter(
+                x=duration_plot["jam_pickup"], y=duration_plot["ma_3"],
+                mode="lines", name="Rata-rata bergerak 3 jam",
+            ))
+            fig_duration.update_layout(
+                title="Median durasi", xaxis_title="Jam penjemputan",
+                yaxis_title="Menit", template="plotly_white",
+            )
+            st.plotly_chart(fig_duration, use_container_width=True)
+        st.caption("Box merah menandai median tarif di luar rentang IQR 1,5×.")
 
-with tab3:
-    st.subheader("Cuplikan Data Terstruktur")
-    st.dataframe(df_terfilter.head(100).to_pandas(), use_container_width=True)
+with tab_route:
+    if origin_id is None or destination_id is None:
+        st.info("Pilih zona asal dan zona tujuan di sidebar untuk membandingkan satu rute.")
+    else:
+        if selected_route_rows.is_empty():
+            st.warning("Tidak ada perjalanan valid untuk rute dan filter yang dipilih.")
+        else:
+            selected_route_rows = selected_route_rows.with_columns(
+                pl.when(pl.col("is_jam_padat"))
+                .then(pl.lit("Jam padat"))
+                .otherwise(pl.lit("Jam lengang"))
+                .alias("kelompok_jam")
+            )
+            comparison = selected_route_rows.to_pandas()
+            fare_chart, duration_chart = st.columns(2)
+            with fare_chart:
+                fig = px.bar(
+                    comparison,
+                    x="kelompok_jam",
+                    y="median_tarif",
+                    color="jenis_hari",
+                    barmode="group",
+                    labels={"kelompok_jam": "Kondisi lalu lintas", "median_tarif": "USD"},
+                    title="Median tarif per kelompok",
+                    template="plotly_white",
+                )
+                st.plotly_chart(fig, use_container_width=True)
+            with duration_chart:
+                fig = px.bar(
+                    comparison,
+                    x="kelompok_jam",
+                    y="median_durasi_menit",
+                    color="jenis_hari",
+                    barmode="group",
+                    labels={"kelompok_jam": "Kondisi lalu lintas", "median_durasi_menit": "Menit"},
+                    title="Median durasi per kelompok",
+                    template="plotly_white",
+                )
+                st.plotly_chart(fig, use_container_width=True)
+            st.dataframe(
+                selected_route_rows.select(
+                    "jenis_hari", "kelompok_jam", "jumlah_perjalanan",
+                    "median_tarif", "median_durasi_menit",
+                ),
+                hide_index=True,
+                use_container_width=True,
+            )
+            duration_box, fare_box = _route_boxplot(selected_route_rows, metric)
+            box_columns = st.columns(2)
+            box_columns[0].plotly_chart(duration_box, use_container_width=True)
+            if metric == "fare_amount":
+                box_columns[1].plotly_chart(fare_box, use_container_width=True)
+            else:
+                box_columns[1].info(
+                    "Agregat menyediakan persentil tarif argo dan durasi. "
+                    "Persentil total dibayar tidak tersedia."
+                )
+
+            with st.expander("Tren harian untuk rute ini"):
+                daily_route = cached_daily_route_trend(
+                    con, origin_id, destination_id, day_type, metric
+                )
+                if daily_route.is_empty():
+                    st.info("Tidak ada tren harian untuk kombinasi ini.")
+                else:
+                    daily_chart = daily_route.with_columns(
+                        pl.when(pl.col("is_jam_padat"))
+                        .then(pl.lit("Jam padat"))
+                        .otherwise(pl.lit("Jam lengang"))
+                        .alias("kelompok_jam")
+                    ).to_pandas()
+                    fare_trend, duration_trend = st.columns(2)
+                    with fare_trend:
+                        fig = px.line(
+                            daily_chart,
+                            x="tanggal",
+                            y="median_tarif",
+                            color="kelompok_jam",
+                            markers=True,
+                            title=f"Median {metric_label.lower()} per hari",
+                            labels={"median_tarif": "USD"},
+                            template="plotly_white",
+                        )
+                        st.plotly_chart(fig, use_container_width=True)
+                    with duration_trend:
+                        fig = px.line(
+                            daily_chart,
+                            x="tanggal",
+                            y="median_durasi_menit",
+                            color="kelompok_jam",
+                            markers=True,
+                            title="Median durasi per hari",
+                            labels={"median_durasi_menit": "Menit"},
+                            template="plotly_white",
+                        )
+                        st.plotly_chart(fig, use_container_width=True)
+
+with tab_ranking:
+    ranking_rows = cached_route_ranking(
+        con, origin_id, destination_id, day_type, metric
+    )
+    if ranking_rows.is_empty():
+        st.info("Belum ada rute yang memenuhi minimum 30 perjalanan pada kedua kelompok.")
+    else:
+        st.caption("Rute diurutkan menurut selisih absolut median tarif. Setiap kelompok memiliki minimal 30 perjalanan.")
+        st.dataframe(ranking_rows, hide_index=True, use_container_width=True)
+        st.download_button(
+            "Unduh peringkat sebagai CSV",
+            data=ranking_rows.write_csv().encode("utf-8"),
+            file_name="peringkat_rute_taksi_januari_2026.csv",
+            mime="text/csv",
+        )

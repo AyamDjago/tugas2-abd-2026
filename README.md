@@ -122,16 +122,31 @@ docker run -p 8501:8501 bigdata-dashboard
 │   └── workflows/
 │       └── lint_check.yml       # Pemeriksaan otomatis GitHub Actions
 ├── data/
-│   └── README.md                # Petunjuk pengunduhan dataset besar
+│   ├── README.md                # Sumber, skema, profil kualitas, dan cara unduh dataset
+│   ├── raw/                     # Dataset mentah hasil unduhan (diabaikan .gitignore)
+│   └── processed/               # trips_clean.parquet hasil pipeline (diabaikan .gitignore)
 ├── docs/
 │   └── architecture.md          # Dokumen Pitch & Arsitektur Data Product (Phase 1)
+├── scripts/
+│   ├── download_data.py         # Unduh dataset (revisi dikunci) + verifikasi metadata
+│   └── prepare_data.py          # Pembersihan Polars -> data/processed/trips_clean.parquet
 ├── src/
-│   └── queries.py               # Modul kueri DuckDB dan transformasi Polars
+│   ├── queries.py               # Modul kueri DuckDB dan transformasi Polars
+│   └── utils.py                 # Pembantu format angka dan pembacaan Parquet
 ├── app.py                       # Skrip utama aplikasi Streamlit
 ├── Dockerfile                   # Konfigurasi container
 ├── identitas.md                 # Nama, NIM, dan akun GitHub anggota
 ├── requirements.txt             # Daftar pustaka Python
 └── README.md                    # Laporan utama proyek tim
+```
+
+Dataset tidak pernah ikut ter-commit. Setiap anggota menyiapkan datanya sendiri
+dari root repo:
+
+```bash
+pip install -r requirements.txt
+python scripts/download_data.py    # unduh + verifikasi ukuran, baris, dan skema
+python scripts/prepare_data.py     # tulis data/processed/trips_clean.parquet
 ```
 
 ---

@@ -36,7 +36,9 @@ st.set_page_config(
 @st.cache_resource
 def get_duckdb_connection() -> duckdb.DuckDBPyConnection:
     """Sediakan satu koneksi DuckDB untuk aplikasi Streamlit."""
-    return duckdb.connect(database=":memory:")
+    con = duckdb.connect(database=":memory:")
+    con.execute("SET memory_limit='256MB';")
+    return con
 
 
 @st.cache_data(ttl=3600, max_entries=32, show_spinner=False)

@@ -84,8 +84,8 @@ Identitas lengkap (nama, NIM, akun GitHub) dicantumkan di [`identitas.md`](ident
 
 | No | Nama | Peran / Kontribusi Utama |
 |:--:|------|--------------------------|
-| 1 | [Nama Mahasiswa 1] | Lead Architect / Data Pipeline |
-| 2 | [Nama Mahasiswa 2] | Backend Query / DuckDB Engine |
+| 1 | [Bagus Romadon] | Lead Architect / Data Pipeline |
+| 2 | [Afzal Raditya Dharma] | Backend Query / DuckDB Engine |
 | 3 | [Muhammad Hilman Al Hazmi] | Frontend Streamlit / Visualisasi |
 
 ---

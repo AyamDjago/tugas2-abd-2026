@@ -126,13 +126,12 @@ def _route_boxplot(
     duration_figure = go.Figure()
     fare_figure = go.Figure()
     for row in route_rows.to_dicts():
-        group_name = (
-            f"{row['jenis_hari'].replace('_', ' ').title()} · "
-            f"{'Padat' if row['is_jam_padat'] else 'Lengang'}"
-        )
+        hari_label = "Hari kerja" if row["jenis_hari"] == "hari_kerja" else "Akhir pekan"
+        label_kelompok = f"{hari_label} · {'Padat' if row['is_jam_padat'] else 'Lengang'}"
         duration_figure.add_trace(
             go.Box(
-                name=group_name,
+                x=[label_kelompok],
+                name=label_kelompok,
                 q1=[float(row["durasi_p25"])],
                 median=[float(row["median_durasi_menit"])],
                 q3=[float(row["durasi_p75"])],
@@ -144,7 +143,8 @@ def _route_boxplot(
         if metric == "fare_amount":
             fare_figure.add_trace(
                 go.Box(
-                    name=group_name,
+                    x=[label_kelompok],
+                    name=label_kelompok,
                     q1=[float(row["fare_p25"])],
                     median=[float(row["median_tarif"])],
                     q3=[float(row["fare_p75"])],
@@ -155,14 +155,18 @@ def _route_boxplot(
             )
 
     duration_figure.update_layout(
-        title="Distribusi durasi rute terpilih",
+        title="Distribusi durasi rute terpilih (P10–P90)",
+        xaxis_title="Kelompok waktu",
         yaxis_title="Menit",
         template="plotly_white",
+        showlegend=False,
     )
     fare_figure.update_layout(
-        title="Distribusi tarif argo rute terpilih",
+        title="Distribusi tarif argo rute terpilih (P10–P90)",
+        xaxis_title="Kelompok waktu",
         yaxis_title="USD",
         template="plotly_white",
+        showlegend=False,
     )
     return duration_figure, fare_figure
 
@@ -176,14 +180,20 @@ zone_labels = {"Semua zona": None}
 zone_labels.update({_format_zone_label(row): int(row["zona_id"]) for row in zones})
 
 with st.sidebar:
-    st.header("Filter")
-    origin_label = st.selectbox("Zona asal", list(zone_labels), index=0)
-    destination_label = st.selectbox("Zona tujuan", list(zone_labels), index=0)
-    day_label = st.selectbox("Jenis hari", ["Semua", "Hari kerja", "Akhir pekan"])
-    metric_label = st.radio(
-        "Metrik tarif",
-        ["Tarif argo", "Total dibayar"],
-        horizontal=True,
+    st.header("Filter Audit")
+    with st.form("form_filter"):
+        origin_label = st.selectbox("Zona asal", list(zone_labels), index=0)
+        destination_label = st.selectbox("Zona tujuan", list(zone_labels), index=0)
+        day_label = st.selectbox("Jenis hari", ["Semua", "Hari kerja", "Akhir pekan"])
+        metric_label = st.radio(
+            "Metrik tarif",
+            ["Tarif argo", "Total dibayar"],
+            horizontal=True,
+        )
+        st.form_submit_button("Terapkan Filter", type="primary", use_container_width=True)
+    st.caption(
+        "Tip: Pilih Zona asal, Zona tujuan, dan Jenis hari spesifik lalu tekan "
+        "**Terapkan Filter** untuk melihat KPI median rute pada jam padat."
     )
 
 origin_id = zone_labels[origin_label]
@@ -215,19 +225,36 @@ if day_type is not None and selected_route_rows.height:
     if matches.height:
         busy_row = matches.row(0, named=True)
 
+kpi_placeholder = (
+    "Pilih jenis hari"
+    if (origin_id is not None and destination_id is not None and day_type is None)
+    else "Pilih rute & hari"
+)
+
 kpi_trip, kpi_fare, kpi_duration, kpi_quality = st.columns(4)
-kpi_trip.metric("Perjalanan valid · filter", f"{valid_trip_count:,}")
+kpi_trip.metric(
+    "Perjalanan valid (filter)",
+    f"{valid_trip_count:,}",
+    border=True,
+    help="Total perjalanan valid pada Januari 2026 sesuai filter zona dan jenis hari yang dipilih.",
+)
 kpi_fare.metric(
-    f"Median {metric_label.lower()} · rute padat",
-    format_usd(float(busy_row["median_tarif"])) if busy_row else "Pilih satu rute & hari",
+    f"Median {metric_label.lower()} (jam padat)",
+    format_usd(float(busy_row["median_tarif"])) if busy_row else kpi_placeholder,
+    border=True,
+    help="Median tarif pada jam padat untuk kombinasi satu zona asal, zona tujuan, dan jenis hari.",
 )
 kpi_duration.metric(
-    "Median durasi · rute padat",
-    f"{float(busy_row['median_durasi_menit']):.1f} menit" if busy_row else "Pilih satu rute & hari",
+    "Median durasi (jam padat)",
+    f"{float(busy_row['median_durasi_menit']):.1f} mnt" if busy_row else kpi_placeholder,
+    border=True,
+    help="Median waktu tempuh (menit) pada jam padat untuk kombinasi satu rute dan jenis hari.",
 )
 kpi_quality.metric(
-    "Perjalanan tidak valid · Januari",
+    "Data tidak valid (Januari)",
     f"{int(quality['jumlah_tidak_valid']):,} ({float(quality['persen_tidak_valid']):.1f}%)",
+    border=True,
+    help="Jumlah dan persentase baris anomali/tidak valid yang disaring pada tahap pembersihan data.",
 )
 
 tab_hourly, tab_route, tab_ranking = st.tabs(
@@ -246,7 +273,16 @@ with tab_hourly:
             index=len(available_dates) - 1,
             format_func=lambda value: value.strftime("%d %b %Y"),
         )
-        daily_hours = hourly_rows.filter(pl.col("tanggal") == selected_date).sort("jam_pickup")
+        daily_hours = (
+            hourly_rows.filter(pl.col("tanggal") == selected_date)
+            .sort("jam_pickup")
+            .with_columns(
+                pl.when(pl.col("is_jam_padat"))
+                .then(pl.lit("Jam padat"))
+                .otherwise(pl.lit("Jam lengang"))
+                .alias("kategori_jam")
+            )
+        )
         fare_trend = hitung_moving_average_polars(
             daily_hours, col_name="median_tarif", window_size=3
         )
@@ -254,56 +290,98 @@ with tab_hourly:
             daily_hours, col_name="median_durasi_menit", window_size=3
         )
         fare_outliers = deteksi_anomali_iqr_polars(fare_trend, col_name="median_tarif")
+
+        peak_vol_row = daily_hours.sort("jumlah_perjalanan", descending=True).row(0, named=True)
+        peak_fare_row = daily_hours.sort("median_tarif", descending=True).row(0, named=True)
+        st.info(
+            f"**Ringkasan {selected_date.strftime('%d %b %Y')}:** Volume tertinggi terjadi pada "
+            f"**pukul {int(peak_vol_row['jam_pickup']):02d}:00** ({int(peak_vol_row['jumlah_perjalanan']):,} perjalanan), "
+            f"sedangkan median {metric_label.lower()} tertinggi tercatat pada "
+            f"**pukul {int(peak_fare_row['jam_pickup']):02d}:00** ({format_usd(float(peak_fare_row['median_tarif']))})."
+        )
+
         volume_col, fare_col, duration_col = st.columns([1, 1, 1])
         with volume_col:
             fig_volume = px.bar(
                 daily_hours.to_pandas(),
                 x="jam_pickup",
                 y="jumlah_perjalanan",
-                color="is_jam_padat",
-                labels={"jam_pickup": "Jam penjemputan", "jumlah_perjalanan": "Perjalanan"},
+                color="kategori_jam",
+                color_discrete_map={"Jam padat": "#e05a47", "Jam lengang": "#4c78a8"},
+                labels={
+                    "jam_pickup": "Jam penjemputan",
+                    "jumlah_perjalanan": "Perjalanan",
+                    "kategori_jam": "Kondisi jam",
+                },
                 title="Volume perjalanan",
                 template="plotly_white",
             )
-            st.plotly_chart(fig_volume, use_container_width=True)
+            st.plotly_chart(fig_volume, width="stretch")
         with fare_col:
             fare_plot = fare_outliers.to_pandas()
             fig_fare = go.Figure()
-            fig_fare.add_trace(go.Scatter(
-                x=fare_plot["jam_pickup"], y=fare_plot["median_tarif"],
-                mode="lines+markers", name="Median tarif",
-                marker={"color": ["#d94841" if value else "#2864a5" for value in fare_plot["is_outlier"]]},
-            ))
-            fig_fare.add_trace(go.Scatter(
-                x=fare_plot["jam_pickup"], y=fare_plot["ma_3"],
-                mode="lines", name="Rata-rata bergerak 3 jam",
-            ))
+            fig_fare.add_trace(
+                go.Scatter(
+                    x=fare_plot["jam_pickup"],
+                    y=fare_plot["median_tarif"],
+                    mode="lines+markers",
+                    name="Median tarif",
+                    marker={
+                        "color": [
+                            "#d94841" if value else "#2864a5"
+                            for value in fare_plot["is_outlier"]
+                        ]
+                    },
+                )
+            )
+            fig_fare.add_trace(
+                go.Scatter(
+                    x=fare_plot["jam_pickup"],
+                    y=fare_plot["ma_3"],
+                    mode="lines",
+                    name="Rata-rata bergerak 3 jam",
+                )
+            )
             fig_fare.update_layout(
                 title=f"Median tarif · {metric_label.lower()}",
-                xaxis_title="Jam penjemputan", yaxis_title="USD", template="plotly_white",
+                xaxis_title="Jam penjemputan",
+                yaxis_title="USD",
+                template="plotly_white",
             )
-            st.plotly_chart(fig_fare, use_container_width=True)
+            st.plotly_chart(fig_fare, width="stretch")
         with duration_col:
             duration_plot = duration_trend.to_pandas()
             fig_duration = go.Figure()
-            fig_duration.add_trace(go.Scatter(
-                x=duration_plot["jam_pickup"], y=duration_plot["median_durasi_menit"],
-                mode="lines+markers", name="Median durasi",
-            ))
-            fig_duration.add_trace(go.Scatter(
-                x=duration_plot["jam_pickup"], y=duration_plot["ma_3"],
-                mode="lines", name="Rata-rata bergerak 3 jam",
-            ))
-            fig_duration.update_layout(
-                title="Median durasi", xaxis_title="Jam penjemputan",
-                yaxis_title="Menit", template="plotly_white",
+            fig_duration.add_trace(
+                go.Scatter(
+                    x=duration_plot["jam_pickup"],
+                    y=duration_plot["median_durasi_menit"],
+                    mode="lines+markers",
+                    name="Median durasi",
+                )
             )
-            st.plotly_chart(fig_duration, use_container_width=True)
-        st.caption("Box merah menandai median tarif di luar rentang IQR 1,5×.")
+            fig_duration.add_trace(
+                go.Scatter(
+                    x=duration_plot["jam_pickup"],
+                    y=duration_plot["ma_3"],
+                    mode="lines",
+                    name="Rata-rata bergerak 3 jam",
+                )
+            )
+            fig_duration.update_layout(
+                title="Median durasi",
+                xaxis_title="Jam penjemputan",
+                yaxis_title="Menit",
+                template="plotly_white",
+            )
+            st.plotly_chart(fig_duration, width="stretch")
+        st.caption("Titik merah menandai median tarif di luar rentang normal IQR 1,5×.")
 
 with tab_route:
     if origin_id is None or destination_id is None:
-        st.info("Pilih zona asal dan zona tujuan di sidebar untuk membandingkan satu rute.")
+        st.info(
+            "Pilih **Zona asal** dan **Zona tujuan** pada sidebar lalu klik **Terapkan Filter** untuk mengaudit satu rute."
+        )
     else:
         if selected_route_rows.is_empty():
             st.warning("Tidak ada perjalanan valid untuk rute dan filter yang dipilih.")
@@ -312,7 +390,11 @@ with tab_route:
                 pl.when(pl.col("is_jam_padat"))
                 .then(pl.lit("Jam padat"))
                 .otherwise(pl.lit("Jam lengang"))
-                .alias("kelompok_jam")
+                .alias("kelompok_jam"),
+                pl.when(pl.col("jenis_hari") == "hari_kerja")
+                .then(pl.lit("Hari kerja"))
+                .otherwise(pl.lit("Akhir pekan"))
+                .alias("label_hari"),
             )
             comparison = selected_route_rows.to_pandas()
             fare_chart, duration_chart = st.columns(2)
@@ -321,38 +403,97 @@ with tab_route:
                     comparison,
                     x="kelompok_jam",
                     y="median_tarif",
-                    color="jenis_hari",
+                    color="label_hari",
                     barmode="group",
-                    labels={"kelompok_jam": "Kondisi lalu lintas", "median_tarif": "USD"},
+                    labels={
+                        "kelompok_jam": "Kondisi lalu lintas",
+                        "median_tarif": "USD",
+                        "label_hari": "Jenis hari",
+                    },
                     title="Median tarif per kelompok",
                     template="plotly_white",
                 )
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
             with duration_chart:
                 fig = px.bar(
                     comparison,
                     x="kelompok_jam",
                     y="median_durasi_menit",
-                    color="jenis_hari",
+                    color="label_hari",
                     barmode="group",
-                    labels={"kelompok_jam": "Kondisi lalu lintas", "median_durasi_menit": "Menit"},
+                    labels={
+                        "kelompok_jam": "Kondisi lalu lintas",
+                        "median_durasi_menit": "Menit",
+                        "label_hari": "Jenis hari",
+                    },
                     title="Median durasi per kelompok",
                     template="plotly_white",
                 )
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
+
+            st.subheader("Ringkasan Statistik Rute")
             st.dataframe(
                 selected_route_rows.select(
-                    "jenis_hari", "kelompok_jam", "jumlah_perjalanan",
-                    "median_tarif", "median_durasi_menit",
+                    "label_hari",
+                    "kelompok_jam",
+                    "jumlah_perjalanan",
+                    "median_tarif",
+                    "median_durasi_menit",
                 ),
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
+                column_config={
+                    "label_hari": st.column_config.TextColumn("Jenis Hari"),
+                    "kelompok_jam": st.column_config.TextColumn("Kondisi Jam"),
+                    "jumlah_perjalanan": st.column_config.NumberColumn(
+                        "Jumlah Perjalanan", format="%d"
+                    ),
+                    "median_tarif": st.column_config.NumberColumn(
+                        f"Median {metric_label}", format="$%.2f"
+                    ),
+                    "median_durasi_menit": st.column_config.NumberColumn(
+                        "Median Durasi (Menit)", format="%.1f"
+                    ),
+                },
             )
+            csv_rute = (
+                selected_route_rows.select(
+                    "label_hari",
+                    "kelompok_jam",
+                    "jumlah_perjalanan",
+                    "median_tarif",
+                    "median_durasi_menit",
+                )
+                .write_csv()
+                .encode("utf-8")
+            )
+            st.download_button(
+                "Unduh ringkasan rute sebagai CSV",
+                data=csv_rute,
+                file_name=f"audit_rute_{origin_id}_ke_{destination_id}.csv",
+                mime="text/csv",
+            )
+
+            padat_rows = selected_route_rows.filter(pl.col("is_jam_padat"))
+            lengang_rows = selected_route_rows.filter(~pl.col("is_jam_padat"))
+            if not padat_rows.is_empty() and not lengang_rows.is_empty():
+                med_padat = float(padat_rows["median_tarif"].mean())
+                med_lengang = float(lengang_rows["median_tarif"].mean())
+                selisih_tarif = med_padat - med_lengang
+                dur_padat = float(padat_rows["median_durasi_menit"].mean())
+                dur_lengang = float(lengang_rows["median_durasi_menit"].mean())
+                selisih_durasi = dur_padat - dur_lengang
+                arah_tarif = "lebih mahal" if selisih_tarif >= 0 else "lebih murah"
+                st.info(
+                    f"**Temuan Audit Rute:** Pada jam padat, rata-rata median {metric_label.lower()} "
+                    f"**{format_usd(abs(selisih_tarif))} {arah_tarif}** ({format_usd(med_padat)} vs {format_usd(med_lengang)}) "
+                    f"dengan selisih waktu tempuh **{selisih_durasi:+.1f} menit** dibandingkan jam lengang."
+                )
             duration_box, fare_box = _route_boxplot(selected_route_rows, metric)
             box_columns = st.columns(2)
-            box_columns[0].plotly_chart(duration_box, use_container_width=True)
+            box_columns[0].plotly_chart(duration_box, width="stretch")
             if metric == "fare_amount":
-                box_columns[1].plotly_chart(fare_box, use_container_width=True)
+                box_columns[1].plotly_chart(fare_box, width="stretch")
             else:
                 box_columns[1].info(
                     "Agregat menyediakan persentil tarif argo dan durasi. "
@@ -372,8 +513,8 @@ with tab_route:
                         .otherwise(pl.lit("Jam lengang"))
                         .alias("kelompok_jam")
                     ).to_pandas()
-                    fare_trend, duration_trend = st.columns(2)
-                    with fare_trend:
+                    fare_trend_col, duration_trend_col = st.columns(2)
+                    with fare_trend_col:
                         fig = px.line(
                             daily_chart,
                             x="tanggal",
@@ -381,11 +522,11 @@ with tab_route:
                             color="kelompok_jam",
                             markers=True,
                             title=f"Median {metric_label.lower()} per hari",
-                            labels={"median_tarif": "USD"},
+                            labels={"median_tarif": "USD", "kelompok_jam": "Kondisi jam"},
                             template="plotly_white",
                         )
-                        st.plotly_chart(fig, use_container_width=True)
-                    with duration_trend:
+                        st.plotly_chart(fig, width="stretch")
+                    with duration_trend_col:
                         fig = px.line(
                             daily_chart,
                             x="tanggal",
@@ -393,10 +534,13 @@ with tab_route:
                             color="kelompok_jam",
                             markers=True,
                             title="Median durasi per hari",
-                            labels={"median_durasi_menit": "Menit"},
+                            labels={
+                                "median_durasi_menit": "Menit",
+                                "kelompok_jam": "Kondisi jam",
+                            },
                             template="plotly_white",
                         )
-                        st.plotly_chart(fig, use_container_width=True)
+                        st.plotly_chart(fig, width="stretch")
 
 with tab_ranking:
     ranking_rows = cached_route_ranking(
@@ -405,8 +549,81 @@ with tab_ranking:
     if ranking_rows.is_empty():
         st.info("Belum ada rute yang memenuhi minimum 30 perjalanan pada kedua kelompok.")
     else:
-        st.caption("Rute diurutkan menurut selisih absolut median tarif. Setiap kelompok memiliki minimal 30 perjalanan.")
-        st.dataframe(ranking_rows, hide_index=True, use_container_width=True)
+        top10_pd = (
+            ranking_rows.head(10)
+            .with_columns(
+                pl.format(
+                    "{} → {} ({})",
+                    pl.col("zona_asal"),
+                    pl.col("zona_tujuan"),
+                    pl.when(pl.col("jenis_hari") == "hari_kerja")
+                    .then(pl.lit("Kerja"))
+                    .otherwise(pl.lit("Akhir pekan")),
+                ).alias("rute_label")
+            )
+            .to_pandas()
+        )
+        fig_rank = go.Figure()
+        fig_rank.add_trace(
+            go.Bar(
+                y=top10_pd["rute_label"],
+                x=top10_pd["median_tarif_jam_padat"],
+                name="Jam padat",
+                orientation="h",
+                marker_color="#e05a47",
+            )
+        )
+        fig_rank.add_trace(
+            go.Bar(
+                y=top10_pd["rute_label"],
+                x=top10_pd["median_tarif_jam_lengang"],
+                name="Jam lengang",
+                orientation="h",
+                marker_color="#4c78a8",
+            )
+        )
+        fig_rank.update_layout(
+            title=f"Top 10 Rute dengan Selisih Median {metric_label} Terbesar (Padat vs Lengang)",
+            xaxis_title="USD",
+            yaxis_title="",
+            yaxis={"autorange": "reversed"},
+            barmode="group",
+            template="plotly_white",
+            height=420,
+        )
+        top1 = top10_pd.iloc[0]
+        selisih_top1 = abs(
+            float(top1["median_tarif_jam_padat"]) - float(top1["median_tarif_jam_lengang"])
+        )
+        st.info(
+            f"**Selisih Tertinggi:** Rute **{top1['rute_label']}** mencatat perbedaan median "
+            f"{metric_label.lower()} terbesar sebesar **{format_usd(selisih_top1)}** "
+            f"({format_usd(float(top1['median_tarif_jam_padat']))} saat padat vs "
+            f"{format_usd(float(top1['median_tarif_jam_lengang']))} saat lengang)."
+        )
+        st.plotly_chart(fig_rank, width="stretch")
+
+        st.caption(
+            "Rute diurutkan menurut selisih absolut median tarif. Setiap kelompok memiliki minimal 30 perjalanan."
+        )
+        st.dataframe(
+            ranking_rows,
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "zona_asal_id": st.column_config.NumberColumn("ID Asal", format="%d"),
+                "borough_asal": st.column_config.TextColumn("Borough Asal"),
+                "zona_asal": st.column_config.TextColumn("Zona Asal"),
+                "zona_tujuan_id": st.column_config.NumberColumn("ID Tujuan", format="%d"),
+                "borough_tujuan": st.column_config.TextColumn("Borough Tujuan"),
+                "zona_tujuan": st.column_config.TextColumn("Zona Tujuan"),
+                "jenis_hari": st.column_config.TextColumn("Jenis Hari"),
+                "n_jam_padat": st.column_config.NumberColumn("Trip Padat", format="%d"),
+                "n_jam_lengang": st.column_config.NumberColumn("Trip Lengang", format="%d"),
+                "median_tarif_jam_padat": st.column_config.NumberColumn("Tarif Padat", format="$%.2f"),
+                "median_tarif_jam_lengang": st.column_config.NumberColumn("Tarif Lengang", format="$%.2f"),
+            },
+        )
         st.download_button(
             "Unduh peringkat sebagai CSV",
             data=ranking_rows.write_csv().encode("utf-8"),

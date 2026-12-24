@@ -228,12 +228,12 @@ saat presentasi. Rinciannya di `data/README.md` bagian Lapis Agregat.
 |-------------|-------------------------------------|
 | Bagus Romadon (Peran A) | Sumber dan skema di `data/README.md`, skrip unduh, validasi dan transformasi Polars (`scripts/prepare_data.py`), aturan kualitas data, pra-agregasi (`scripts/aggregate_data.py`), dan lapisan akses data (`src/data.py`) |
 | Afzal Raditya Dharma (Peran B) | Kueri DuckDB di `src/queries.py`, strategi caching, filter sidebar, dan visualisasi Streamlit/Plotly |
-| Muhammad Hilman Al Hazmi (Peran C) | Dockerfile, pengujian integrasi, deployment dan uji cold start di HF Spaces, video demo. Jika tim hanya dua orang, tugas ini dibagi bersama |
+| Muhammad Hilman Al Hazmi (Peran C) | Dockerfile, pengujian integrasi, deployment dan uji cold start di Streamlit Community Cloud, video demo.|
 
 Setiap anggota bekerja di branch masing-masing dan membuka pull request dari akun GitHub sendiri, lalu meninjau PR rekan, agar riwayat commit per individu terlihat.
 
 **Tahapan:**
 - **P10:** Check-in pitch, dataset, wireframe, arsitektur, dan peran (dokumen ini).
 - **P11:** Pipeline Polars dan query engine DuckDB dengan caching.
-- **P12:** Prototipe Streamlit live di Hugging Face Spaces (staging).
+- **P12:** Prototipe Streamlit live di Streamlit Community Cloud.
 - **Minggu 14:** Aplikasi final, README final, video demo 3–5 menit, dan presentasi.

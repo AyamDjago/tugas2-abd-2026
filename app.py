@@ -228,10 +228,20 @@ if origin_id is not None and destination_id is not None:
     )
 
 busy_row = None
+fare_delta = None
+duration_delta = None
 if day_type is not None and selected_route_rows.height:
     matches = selected_route_rows.filter(pl.col("is_jam_padat"))
     if matches.height:
         busy_row = matches.row(0, named=True)
+    quiet_matches = selected_route_rows.filter(~pl.col("is_jam_padat"))
+    if matches.height and quiet_matches.height:
+        fare_delta = float(matches["median_tarif"][0]) - float(
+            quiet_matches["median_tarif"][0]
+        )
+        duration_delta = float(matches["median_durasi_menit"][0]) - float(
+            quiet_matches["median_durasi_menit"][0]
+        )
 
 kpi_placeholder = (
     "Pilih jenis hari"
@@ -249,12 +259,20 @@ kpi_trip.metric(
 kpi_fare.metric(
     f"Median {metric_label.lower()} (jam padat)",
     format_usd(float(busy_row["median_tarif"])) if busy_row else kpi_placeholder,
+    delta=(
+        f"{format_usd(fare_delta)} lebih mahal"
+        if fare_delta is not None and fare_delta >= 0
+        else f"{format_usd(abs(fare_delta))} lebih murah"
+        if fare_delta is not None
+        else None
+    ),
     border=True,
     help="Median tarif pada jam padat untuk kombinasi satu zona asal, zona tujuan, dan jenis hari.",
 )
 kpi_duration.metric(
     "Median durasi (jam padat)",
     f"{float(busy_row['median_durasi_menit']):.1f} mnt" if busy_row else kpi_placeholder,
+    delta=(f"{duration_delta:+.1f} menit" if duration_delta is not None else None),
     border=True,
     help="Median waktu tempuh (menit) pada jam padat untuk kombinasi satu rute dan jenis hari.",
 )

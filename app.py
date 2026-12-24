@@ -663,8 +663,23 @@ with tab_ranking:
         st.caption(
             "Rute diurutkan menurut selisih absolut median tarif. Setiap kelompok memiliki minimal 30 perjalanan."
         )
+        page_size = 10
+        page_count = (ranking_rows.height + page_size - 1) // page_size
+        page_number = st.number_input(
+            "Halaman peringkat",
+            min_value=1,
+            max_value=page_count,
+            value=1,
+            step=1,
+            key="ranking_page",
+        )
+        page_rows = ranking_rows.slice((int(page_number) - 1) * page_size, page_size)
+        st.caption(
+            f"Menampilkan {page_rows.height} dari {ranking_rows.height} rute · "
+            f"halaman {int(page_number)} dari {page_count}."
+        )
         st.dataframe(
-            ranking_rows,
+            page_rows,
             hide_index=True,
             width="stretch",
             column_config={

@@ -297,6 +297,9 @@ with tab_hourly:
         duration_trend = hitung_moving_average_polars(
             daily_hours, col_name="median_durasi_menit", window_size=3
         )
+        speed_trend = hitung_moving_average_polars(
+            daily_hours, col_name="median_kecepatan_mph", window_size=3
+        )
         fare_outliers = deteksi_anomali_iqr_polars(fare_trend, col_name="median_tarif")
 
         peak_vol_row = daily_hours.sort("jumlah_perjalanan", descending=True).row(0, named=True)
@@ -308,7 +311,7 @@ with tab_hourly:
             f"**pukul {int(peak_fare_row['jam_pickup']):02d}:00** ({format_usd(float(peak_fare_row['median_tarif']))})."
         )
 
-        volume_col, fare_col, duration_col = st.columns([1, 1, 1])
+        volume_col, fare_col, duration_col, speed_col = st.columns([1, 1, 1, 1])
         with volume_col:
             fig_volume = px.bar(
                 daily_hours.to_pandas(),
@@ -383,6 +386,34 @@ with tab_hourly:
                 template="plotly_white",
             )
             st.plotly_chart(fig_duration, width="stretch")
+        with speed_col:
+            speed_plot = speed_trend.to_pandas()
+            fig_speed = go.Figure()
+            fig_speed.add_trace(
+                go.Scatter(
+                    x=speed_plot["jam_pickup"],
+                    y=speed_plot["median_kecepatan_mph"],
+                    mode="lines+markers",
+                    name="Median kecepatan",
+                    line={"color": "#238636"},
+                )
+            )
+            fig_speed.add_trace(
+                go.Scatter(
+                    x=speed_plot["jam_pickup"],
+                    y=speed_plot["ma_3"],
+                    mode="lines",
+                    name="Rata-rata bergerak 3 jam",
+                    line={"color": "#176b2c", "dash": "dash"},
+                )
+            )
+            fig_speed.update_layout(
+                title="Median kecepatan",
+                xaxis_title="Jam penjemputan",
+                yaxis_title="Mil per jam",
+                template="plotly_white",
+            )
+            st.plotly_chart(fig_speed, width="stretch")
         st.caption("Titik merah menandai median tarif di luar rentang normal IQR 1,5×.")
 
 with tab_route:

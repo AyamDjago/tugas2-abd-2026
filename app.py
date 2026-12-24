@@ -117,6 +117,11 @@ def cached_quality_summary(_con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     return query_ringkasan_kualitas(_con)
 
 
+@st.cache_data(ttl=3600, max_entries=1, show_spinner=False)
+def cached_monthly_route_summary(_con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
+    return query_rute_taksi(_con)
+
+
 def _format_zone_label(row: dict[str, object]) -> str:
     return f"{row['borough']} · {row['zona']} (ID {row['zona_id']})"
 
@@ -211,9 +216,10 @@ with st.spinner("Membaca ringkasan perjalanan Januari..."):
     route_rows = cached_route_summary(
         con, origin_id, destination_id, day_type, metric
     )
+    monthly_route_rows = cached_monthly_route_summary(con)
     quality = cached_quality_summary(con).row(0, named=True)
 
-valid_trip_count = int(route_rows["jumlah_perjalanan"].sum() or 0)
+valid_trip_count = int(monthly_route_rows["jumlah_perjalanan"].sum() or 0)
 selected_route_rows = pl.DataFrame()
 if origin_id is not None and destination_id is not None:
     selected_route_rows = route_rows.filter(
@@ -235,10 +241,10 @@ kpi_placeholder = (
 
 kpi_trip, kpi_fare, kpi_duration, kpi_quality = st.columns(4)
 kpi_trip.metric(
-    "Perjalanan valid (filter)",
+    "Perjalanan valid · Januari",
     f"{valid_trip_count:,}",
     border=True,
-    help="Total perjalanan valid pada Januari 2026 sesuai filter zona dan jenis hari yang dipilih.",
+    help="Total perjalanan valid sepanjang Januari 2026. Nilai ini tidak berubah oleh filter rute.",
 )
 kpi_fare.metric(
     f"Median {metric_label.lower()} (jam padat)",

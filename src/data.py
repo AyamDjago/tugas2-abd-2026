@@ -22,6 +22,11 @@ Dua lapis data:
   `path_trips_penuh()` mengunduhnya dari HuggingFace Dataset repo milik tim,
   asal variabel lingkungan di bawah sudah diisi.
 
+* **Tabel referensi zona** (`data/raw/taxi_zone_lookup.csv`, 12 KB, ikut
+  ter-commit). Daftar resmi 263 zona NYC plus dua kode bukan-zona (264 dan
+  265). Pakai ini kalau pilihan zona di UI harus lengkap, bukan hanya 260 zona
+  yang kebetulan muncul di agregat rute. Diakses lewat `path_zona()`.
+
 Variabel lingkungan (opsional, hanya untuk lapis baris mentah):
 
 * `ABD_HF_DATA_REPO`     — contoh `namatim/nyc-taxi-abd-2026`
@@ -44,6 +49,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 AGG_DIR = ROOT / "data" / "aggregated"
 TRIPS_PENUH = ROOT / "data" / "processed" / "trips_clean.parquet"
+ZONA_CSV = ROOT / "data" / "raw" / "taxi_zone_lookup.csv"
+
+# LocationID 264 ("Unknown") dan 265 ("Outside of NYC") bukan zona sungguhan:
+# baris yang memakainya ditandai tidak valid oleh scripts/prepare_data.py.
+ZONA_TIDAK_DIKENAL: tuple[int, ...] = (264, 265)
 
 HF_DATA_REPO = os.environ.get("ABD_HF_DATA_REPO", "").strip()
 HF_DATA_REVISION = os.environ.get("ABD_HF_DATA_REVISION", "").strip() or None
@@ -109,6 +119,26 @@ def daftar_agregat() -> list[str]:
 def agregat_tersedia() -> bool:
     """True bila seluruh berkas agregat sudah ada di disk."""
     return all((AGG_DIR / berkas).exists() for berkas in AGREGAT.values())
+
+
+def path_zona() -> str:
+    """Path tabel referensi zona TLC (`data/raw/taxi_zone_lookup.csv`).
+
+    Berkas ini kecil (12 KB) dan ikut ter-commit, jadi selalu tersedia. Pakai
+    ini kalau butuh **seluruh** 263 zona sah NYC — termasuk zona yang kebetulan
+    tidak pernah muncul di data Januari 2026 — bukan hanya zona yang ada di
+    agregat rute.
+
+    Raises:
+        FileNotFoundError: berkasnya belum diunduh.
+    """
+    if not ZONA_CSV.exists():
+        raise FileNotFoundError(
+            "Berkas 'data/raw/taxi_zone_lookup.csv' tidak ada.\n"
+            "Jalankan dari root repo:\n"
+            "    python scripts/download_data.py"
+        )
+    return str(ZONA_CSV)
 
 
 def path_agregat(nama: str) -> str:

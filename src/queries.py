@@ -365,6 +365,60 @@ def query_ringkasan_kualitas(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     return _execute_to_polars(con, sql, [_path_agregat("kualitas")])
 
 
+def query_median_global(
+    con: duckdb.DuckDBPyConnection,
+    tingkat: str = "global",
+    zona_asal: Optional[int] = None,
+    zona_tujuan: Optional[int] = None,
+    jenis_hari: Optional[JenisHari] = None,
+    is_jam_padat: Optional[bool] = None,
+) -> pl.DataFrame:
+    """Ambil median sah dari agregat median global yang dihitung langsung.
+
+    ``tingkat`` divalidasi oleh kontrak di ``src.data``. Filter dimensi tetap
+    berparameter agar pilihan filter tidak dirangkai ke SQL.
+    """
+    from src.data import tingkat_median_sah
+
+    tingkat = tingkat_median_sah(tingkat)
+    if jenis_hari is not None and jenis_hari not in {"hari_kerja", "akhir_pekan"}:
+        raise ValueError("jenis_hari hanya menerima hari_kerja atau akhir_pekan.")
+
+    conditions = ["tingkat = ?"]
+    params: list[object] = [tingkat]
+    for column, value in (
+        ("pulocationid", zona_asal),
+        ("dolocationid", zona_tujuan),
+        ("jenis_hari", jenis_hari),
+        ("is_jam_padat", is_jam_padat),
+    ):
+        if value is not None:
+            conditions.append(f"{column} = ?")
+            params.append(value)
+
+    sql = f"""
+        SELECT
+            tingkat,
+            pulocationid AS zona_asal_id,
+            pu_borough AS borough_asal,
+            pu_zone AS zona_asal,
+            dolocationid AS zona_tujuan_id,
+            do_borough AS borough_tujuan,
+            do_zone AS zona_tujuan,
+            jenis_hari,
+            is_jam_padat,
+            n AS jumlah_perjalanan,
+            med_fare AS median_tarif,
+            med_total AS median_total,
+            med_durasi AS median_durasi_menit
+        FROM read_parquet(?)
+        WHERE {' AND '.join(conditions)}
+    """
+    return _execute_to_polars(
+        con, sql, [_path_agregat("median_global"), *params]
+    )
+
+
 def hitung_moving_average_polars(
     df: pl.DataFrame,
     col_name: str = "med_fare",

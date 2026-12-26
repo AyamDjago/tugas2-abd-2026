@@ -8,7 +8,7 @@ app_port: 8501
 pinned: false
 ---
 
-> **Catatan:** Blok YAML di atas adalah konfigurasi HuggingFace Spaces (Docker, port 8501). Biarkan tetap berada di baris paling atas README; ubah `title` sesuai nama produk data tim.
+> **Catatan:** Deployment aktif berjalan di **Streamlit Community Cloud** (`https://audit-tarif-taksi-nyc-2026.streamlit.app`) menggunakan `requirements.txt`. Blok YAML di atas hanya sisa metadata template HuggingFace Spaces dan diabaikan oleh deployment aktif.
 
 # Tugas 2: Data Product — Dashboard Analitik Interaktif
 
@@ -22,7 +22,7 @@ Template repositori tim untuk **Tugas 2** mata kuliah **Analisis Big Data** (S1 
 |-----------|------------|
 | **Tipe Tugas** | Kelompok (2–3 Mahasiswa) |
 | **Diumumkan** | Pertemuan 8 (Phase 1); repositori dibagikan Pertemuan 9 |
-| **Platform Pengumpulan** | GitHub (fork dari [`UMM-GURU/tugas2-abd-2026`](https://github.com/UMM-GURU/tugas2-abd-2026)) & HuggingFace Spaces |
+| **Platform Pengumpulan** | GitHub (fork dari [`UMM-GURU/tugas2-abd-2026`](https://github.com/UMM-GURU/tugas2-abd-2026)) & Streamlit Community Cloud |
 | **Bobot Penilaian** | 35% dari Nilai Akhir Mata Kuliah |
 | **Deadline Final** | Minggu 14 |
 
@@ -34,7 +34,7 @@ Template repositori tim untuk **Tugas 2** mata kuliah **Analisis Big Data** (S1 
 |------|:---------:|:---------------:|-------------------|
 | **Phase 1: Pitch dan Architecture** | Pertemuan 8 | Pertemuan 10 | Pembentukan tim, fork repositori dan pengisian `identitas.md`, pengajuan proposal topik dan skema arsitektur data di `docs/architecture.md`. |
 | **Phase 2: Data Pipeline dan Query Engine** | Pertemuan 10 | Pertemuan 11 | Integrasi DuckDB/Polars backend, skrip ekstraksi data dan caching efisien siap dihubungkan ke Streamlit. |
-| **Phase 3: Streamlit UI dan Staging Space** | Pertemuan 11 | Pertemuan 12 | Prototype dashboard live di HuggingFace Spaces (staging), pengujian interaktivitas widget dan chart Plotly. |
+| **Phase 3: Streamlit UI dan Staging Cloud** | Pertemuan 11 | Pertemuan 12 | Prototype dashboard live di Streamlit Community Cloud (`https://audit-tarif-taksi-nyc-2026.streamlit.app`), pengujian interaktivitas widget dan chart Plotly. |
 | **Final Release dan Presentasi** | Pertemuan 12 | Minggu 14 | Final deployment production, video demo 3–5 menit, penyelesaian laporan `README.md`. Presentasi tim bergiliran mulai Minggu 12/13, selesai paling lambat Minggu 14. |
 
 ---
@@ -106,7 +106,7 @@ streamlit run app.py
 ```
 Akses dashboard di browser melalui: `http://localhost:8501`
 
-### 2. Menjalankan di Lingkungan Docker
+### 2. Menjalankan di Lingkungan Docker (Opsional Lokal)
 ```bash
 docker build -t bigdata-dashboard .
 docker run -p 8501:8501 bigdata-dashboard
@@ -134,7 +134,7 @@ docker run -p 8501:8501 bigdata-dashboard
 │   ├── queries.py               # Modul kueri DuckDB dan transformasi Polars
 │   └── utils.py                 # Pembantu format angka dan pembacaan Parquet
 ├── app.py                       # Skrip utama aplikasi Streamlit
-├── Dockerfile                   # Konfigurasi container
+├── Dockerfile                   # Konfigurasi container (opsional lokal)
 ├── identitas.md                 # Nama, NIM, dan akun GitHub anggota
 ├── requirements.txt             # Daftar pustaka Python
 └── README.md                    # Laporan utama proyek tim

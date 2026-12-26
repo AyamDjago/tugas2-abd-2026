@@ -19,7 +19,16 @@ def _execute_to_polars(
 ) -> pl.DataFrame:
     """Jalankan kueri parametrik dan ubah hasilnya ke Polars."""
     cursor = con.cursor()
-    result = cursor.execute(sql, list(params or []))
+    bindings = list(params or [])
+    if any(isinstance(value, str) and value.startswith("hf://") for value in bindings):
+        from src.data import siapkan_duckdb
+
+        # Cursor DuckDB dapat dipakai langsung tanpa melalui koneksi UI.
+        try:
+            cursor.execute("LOAD httpfs")
+        except duckdb.Error:
+            siapkan_duckdb(cursor)
+    result = cursor.execute(sql, bindings)
     try:
         return result.pl()
     except AttributeError:

@@ -256,16 +256,20 @@ kpi_trip.metric(
     border=True,
     help="Total perjalanan valid sepanjang Januari 2026. Nilai ini tidak berubah oleh filter rute.",
 )
+fare_delta_text = None
+if fare_delta is not None:
+    if abs(fare_delta) < 1e-9:
+        fare_delta_text = "$0.00 (sama)"
+    elif fare_delta > 0:
+        fare_delta_text = f"+{format_usd(fare_delta)} vs jam lengang"
+    else:
+        fare_delta_text = f"-{format_usd(abs(fare_delta))} vs jam lengang"
+
 kpi_fare.metric(
     f"Median {metric_label.lower()} (jam padat)",
     format_usd(float(busy_row["median_tarif"])) if busy_row else kpi_placeholder,
-    delta=(
-        f"{format_usd(fare_delta)} lebih mahal"
-        if fare_delta is not None and fare_delta >= 0
-        else f"{format_usd(abs(fare_delta))} lebih murah"
-        if fare_delta is not None
-        else None
-    ),
+    delta=fare_delta_text,
+    delta_color="off",
     border=True,
     help="Median tarif pada jam padat untuk kombinasi satu zona asal, zona tujuan, dan jenis hari.",
 )
@@ -273,14 +277,15 @@ kpi_duration.metric(
     "Median durasi (jam padat)",
     f"{float(busy_row['median_durasi_menit']):.1f} mnt" if busy_row else kpi_placeholder,
     delta=(f"{duration_delta:+.1f} menit" if duration_delta is not None else None),
+    delta_color="off",
     border=True,
     help="Median waktu tempuh (menit) pada jam padat untuk kombinasi satu rute dan jenis hari.",
 )
 kpi_quality.metric(
-    "Data tidak valid (Januari)",
-    f"{int(quality['jumlah_tidak_valid']):,} ({float(quality['persen_tidak_valid']):.1f}%)",
+    f"Data tidak valid ({float(quality['persen_tidak_valid']):.1f}%)",
+    f"{int(quality['jumlah_tidak_valid']):,}",
     border=True,
-    help="Jumlah dan persentase baris anomali/tidak valid yang disaring pada tahap pembersihan data.",
+    help="Jumlah dan persentase baris anomali/tidak valid yang disaring pada tahap pembersihan data sepanjang Januari 2026.",
 )
 
 tab_hourly, tab_route, tab_ranking = st.tabs(
@@ -531,21 +536,39 @@ with tab_route:
                 mime="text/csv",
             )
 
-            padat_rows = selected_route_rows.filter(pl.col("is_jam_padat"))
-            lengang_rows = selected_route_rows.filter(~pl.col("is_jam_padat"))
-            if not padat_rows.is_empty() and not lengang_rows.is_empty():
-                med_padat = float(padat_rows["median_tarif"].mean())
-                med_lengang = float(lengang_rows["median_tarif"].mean())
-                selisih_tarif = med_padat - med_lengang
-                dur_padat = float(padat_rows["median_durasi_menit"].mean())
-                dur_lengang = float(lengang_rows["median_durasi_menit"].mean())
-                selisih_durasi = dur_padat - dur_lengang
-                arah_tarif = "lebih mahal" if selisih_tarif >= 0 else "lebih murah"
-                st.info(
-                    f"**Temuan Audit Rute:** Pada jam padat, rata-rata median {metric_label.lower()} "
-                    f"**{format_usd(abs(selisih_tarif))} {arah_tarif}** ({format_usd(med_padat)} vs {format_usd(med_lengang)}) "
-                    f"dengan selisih waktu tempuh **{selisih_durasi:+.1f} menit** dibandingkan jam lengang."
+            temuan_lines = []
+            for kode_hari, nama_hari in [
+                ("hari_kerja", "Hari kerja"),
+                ("akhir_pekan", "Akhir pekan"),
+            ]:
+                hari_rows = selected_route_rows.filter(
+                    pl.col("jenis_hari") == kode_hari
                 )
+                padat = hari_rows.filter(pl.col("is_jam_padat"))
+                lengang = hari_rows.filter(~pl.col("is_jam_padat"))
+                if not padat.is_empty() and not lengang.is_empty():
+                    med_padat = float(padat["median_tarif"][0])
+                    med_lengang = float(lengang["median_tarif"][0])
+                    selisih_tarif = med_padat - med_lengang
+                    dur_padat = float(padat["median_durasi_menit"][0])
+                    dur_lengang = float(lengang["median_durasi_menit"][0])
+                    selisih_durasi = dur_padat - dur_lengang
+                    if abs(selisih_tarif) < 1e-9:
+                        teks_tarif = f"**sama** ({format_usd(med_padat)})"
+                    else:
+                        arah_tarif = (
+                            "lebih mahal" if selisih_tarif > 0 else "lebih murah"
+                        )
+                        teks_tarif = (
+                            f"**{format_usd(abs(selisih_tarif))} {arah_tarif}** "
+                            f"({format_usd(med_padat)} vs {format_usd(med_lengang)})"
+                        )
+                    temuan_lines.append(
+                        f"- **{nama_hari}:** Median {metric_label.lower()} jam padat {teks_tarif} "
+                        f"dengan selisih durasi **{selisih_durasi:+.1f} menit** dibandingkan jam lengang."
+                    )
+            if temuan_lines:
+                st.info("**Temuan Audit Rute:**\n" + "\n".join(temuan_lines))
             duration_box, fare_box = _route_boxplot(selected_route_rows, metric)
             box_columns = st.columns(2)
             box_columns[0].plotly_chart(duration_box, width="stretch")

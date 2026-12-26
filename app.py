@@ -10,6 +10,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
+from src.data import siapkan_duckdb
 
 from src.queries import (
     JenisHari,
@@ -39,6 +40,7 @@ def get_duckdb_connection() -> duckdb.DuckDBPyConnection:
     """Sediakan satu koneksi DuckDB untuk aplikasi Streamlit."""
     con = duckdb.connect(database=":memory:")
     con.execute("SET memory_limit='256MB';")
+    siapkan_duckdb(con)
     return con
 
 

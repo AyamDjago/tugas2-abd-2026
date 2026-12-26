@@ -10,11 +10,11 @@ Dua lapis data:
 * **Lapis agregat** (`data/aggregated/*.parquet`, total sekitar 10 MB).
   Cukup untuk hampir seluruh tampilan dashboard: kartu KPI, grafik per jam,
   tabel rute, dan peta zona. File ini kecil, jadi ikut dibawa repo dan selalu
-  tersedia di mana pun aplikasi dijalankan, termasuk di HuggingFace Spaces.
-  Dihasilkan oleh `scripts/aggregate_data.py`. Agregat `"median_global"` khusus
-  memuat median TEPAT untuk seluruh Januari 2026, baik tingkat global maupun
-  per rute, karena median per kelompok tidak bisa digabung menjadi median
-  global.
+  tersedia di mana pun aplikasi dijalankan, termasuk di Streamlit Community
+  Cloud. Dihasilkan oleh `scripts/aggregate_data.py`. Agregat `"median_global"`
+  khusus memuat median TEPAT untuk seluruh Januari 2026, baik tingkat global
+  maupun per rute, karena median per kelompok tidak bisa digabung menjadi
+  median global.
 
 * **Lapis baris mentah** (`data/processed/trips_clean.parquet`, sekitar 90 MB).
   Hanya dibutuhkan fitur yang memang perlu baris per perjalanan, misalnya box

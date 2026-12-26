@@ -12,8 +12,8 @@ Alasan keberadaan skrip ini adalah prinsip "data seukuran grafik": dashboard
 tidak pernah perlu mengirim 3,7 juta baris ke Streamlit atau browser. Seluruh
 tampilan di wireframe hanya butuh hasil agregasi, dan hasil agregasi itu ribuan
 kali lebih kecil daripada data barisnya. Berkas sekecil ini bisa ikut dibawa
-repo, sehingga aplikasi di HuggingFace Spaces tidak perlu mengunduh berkas besar
-saat start.
+repo, sehingga aplikasi di Streamlit Community Cloud tidak perlu mengunduh
+berkas besar saat start.
 
 Seluruh kueri di sini berparameter (`?`), tidak ada penggabungan string, sesuai
 aturan di slide kuliah.

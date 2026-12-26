@@ -246,8 +246,9 @@ python scripts/aggregate_data.py --force --hanya median_global   # satu agregat 
 
 Enam berkas, **total sekitar 10,2 MB** dibanding 93 MB berkas barisnya, yaitu 11%.
 Karena sekecil itu, berkas agregat **sengaja ikut ter-commit** (ada pengecualian
-khusus di `.gitignore`), sehingga aplikasi di HuggingFace Spaces tidak perlu
-mengunduh berkas besar saat start dan cold start tidak menanggung ongkos unduhan.
+khusus di `.gitignore`), sehingga aplikasi di Streamlit Community Cloud tidak
+perlu mengunduh berkas besar saat start dan cold start tidak menanggung ongkos
+unduhan.
 
 | Berkas | Nama di `src/data.py` | Baris | Ukuran | Kolom |
 |--------|----------------------|------:|-------:|-------|
@@ -343,8 +344,9 @@ Angka hasil nyata di tingkat `global`: median durasi **13,48 menit**, median
 **Box plot juga dilayani dari lapis agregat.** Box plot hanya butuh lima angka, bukan
 jutaan baris, sehingga `agg_rute` menyimpan `durasi_p10/p25/p75/p90` dan
 `fare_p10/p25/p75/p90` hasil `quantile_cont()`. Akibatnya **dashboard sama sekali tidak
-memerlukan berkas baris mentah 93 MB itu**: aplikasi di HuggingFace Spaces cukup jalan
-dari 10,2 MB yang ikut di repo, tanpa unduhan saat build maupun saat start.
+memerlukan berkas baris mentah 93 MB itu**: aplikasi di Streamlit Community Cloud
+cukup jalan dari 10,2 MB yang ikut di repo, tanpa unduhan saat build maupun saat
+start.
 `src.data.path_trips_penuh()` tetap ada untuk analisis sekali jalan di laptop, bukan
 untuk dashboard.
 

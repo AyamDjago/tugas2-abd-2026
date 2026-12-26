@@ -7,11 +7,14 @@ menyentuh kueri atau UI.
 
 Dua lapis data:
 
-* **Lapis agregat** (`data/aggregated/*.parquet`, total sekitar 5 MB).
+* **Lapis agregat** (`data/aggregated/*.parquet`, total sekitar 10 MB).
   Cukup untuk hampir seluruh tampilan dashboard: kartu KPI, grafik per jam,
   tabel rute, dan peta zona. File ini kecil, jadi ikut dibawa repo dan selalu
   tersedia di mana pun aplikasi dijalankan, termasuk di HuggingFace Spaces.
-  Dihasilkan oleh `scripts/aggregate_data.py`.
+  Dihasilkan oleh `scripts/aggregate_data.py`. Agregat `"median_global"` khusus
+  memuat median TEPAT untuk seluruh Januari 2026, baik tingkat global maupun
+  per rute, karena median per kelompok tidak bisa digabung menjadi median
+  global.
 
 * **Lapis baris mentah** (`data/processed/trips_clean.parquet`, sekitar 90 MB).
   Hanya dibutuhkan fitur yang memang perlu baris per perjalanan, misalnya box
@@ -55,7 +58,29 @@ AGREGAT: dict[str, str] = {
     "jam": "agg_jam.parquet",
     "zona": "agg_zona.parquet",
     "kualitas": "agg_kualitas.parquet",
+    "median_global": "agg_median_global.parquet",
 }
+
+
+# Nilai sah kolom `tingkat` di agregat "median_global". Dipakai peran B sebagai
+# whitelist sebelum nilai dari widget/URL masuk ke kueri.
+TINGKAT_MEDIAN: tuple[str, ...] = (
+    "global",
+    "global_jenis_hari",
+    "global_jenis_hari_padat",
+    "rute",
+    "rute_jenis_hari",
+)
+
+
+def tingkat_median_sah(nama: str) -> str:
+    """Kembalikan `nama` bila tingkat median dikenal, selain itu lempar KeyError."""
+    if nama not in TINGKAT_MEDIAN:
+        raise KeyError(
+            f"tingkat '{nama}' tidak dikenal; yang tersedia: {list(TINGKAT_MEDIAN)}"
+        )
+    return nama
+
 
 _PESAN_AGREGAT = (
     "Berkas agregat '{berkas}' tidak ada.\n"

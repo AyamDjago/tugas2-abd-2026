@@ -239,11 +239,12 @@ memotong data yang wajar.
 Dibuat oleh `scripts/aggregate_data.py` dari `data/processed/trips_clean.parquet`:
 
 ```bash
-python scripts/aggregate_data.py            # buat semua agregat
-python scripts/aggregate_data.py --force    # tulis ulang
+python scripts/aggregate_data.py                        # buat semua agregat
+python scripts/aggregate_data.py --force                # tulis ulang
+python scripts/aggregate_data.py --force --hanya median_global   # satu agregat saja
 ```
 
-Lima berkas, **total sekitar 8,7 MB** dibanding 93 MB berkas barisnya, yaitu 9%.
+Enam berkas, **total sekitar 10,2 MB** dibanding 93 MB berkas barisnya, yaitu 11%.
 Karena sekecil itu, berkas agregat **sengaja ikut ter-commit** (ada pengecualian
 khusus di `.gitignore`), sehingga aplikasi di HuggingFace Spaces tidak perlu
 mengunduh berkas besar saat start dan cold start tidak menanggung ongkos unduhan.
@@ -254,11 +255,12 @@ mengunduh berkas besar saat start dan cold start tidak menanggung ongkos unduhan
 | `agg_rute_harian.parquet` | `"rute_harian"` | 521.867 | 4,32 MB | `pulocationid`, `dolocationid`, `tanggal`, `is_jam_padat`, `n`, `med_durasi`, `med_fare`, `med_total` |
 | `agg_jam.parquet` | `"jam"` | 744 | 12,7 KB | `tanggal`, `jam_pickup`, `jenis_hari`, `is_jam_padat`, `n`, `med_durasi`, `med_fare`, `med_total`, `med_kecepatan` |
 | `agg_zona.parquet` | `"zona"` | 11.071 | 119 KB | `pulocationid`, `pu_borough`, `pu_zone`, `jam_pickup`, `jenis_hari`, `n`, `med_durasi`, `med_fare`, `med_kecepatan` |
+| `agg_median_global.parquet` | `"median_global"` | 103.357 | 1,87 MB | `tingkat`, `pulocationid`, `dolocationid`, `pu_borough`, `pu_zone`, `do_borough`, `do_zone`, `jenis_hari`, `is_jam_padat`, `n`, `med_durasi`, `med_fare`, `med_total`, `med_jarak`, `med_kecepatan`, `med_tarif_per_mil` |
 | `agg_kualitas.parquet` | `"kualitas"` | 31 | 4,6 KB | `tanggal`, `n_total`, `n_valid`, `n_durasi_nol`, `n_durasi_panjang`, `n_jarak_nol`, `n_jarak_jauh`, `n_uang_tidak_wajar`, `n_zona_tidak_dikenal` |
 
-Empat berkas pertama hanya berisi baris valid (`WHERE is_valid`). `agg_kualitas`
+Lima berkas pertama hanya berisi baris valid (`WHERE is_valid`). `agg_kualitas`
 memakai **seluruh** baris, karena dari situlah persentase baris tidak valid
-dihitung untuk kartu KPI. Jumlah `n` di keempat berkas pertama terverifikasi sama
+dihitung untuk kartu KPI. Jumlah `n` di kelima berkas pertama terverifikasi sama
 persis dengan 3.492.504 baris valid, dan `sum(n_total)` di `agg_kualitas` sama
 dengan 3.724.882.
 
@@ -285,11 +287,64 @@ dashboard **tidak menyediakan slider rentang tanggal sembarang**. Pembagiannya:
 
 Dengan begitu tidak ada satu pun angka hampiran di dashboard.
 
+### Median tepat seluruh Januari — `agg_median_global`
+
+Angka "median seluruh Januari" tetap tidak bisa diambil dari `agg_rute` maupun
+`agg_rute_harian`. Keduanya menyimpan median **per kelompok**, dan median per
+kelompok tidak bisa digabung menjadi median global: menghitung median dari kolom
+median, atau rata-rata tertimbangnya, sama-sama memberi angka yang salah.
+Buktinya dari data ini sendiri: median durasi seluruh Januari yang tepat adalah
+**13,48 menit**, sedangkan median kolom `med_durasi` di `agg_rute_harian`
+memberi 22,27 menit (meleset +8,78 menit) dan rata-rata tertimbangnya memberi
+16,52 menit (meleset +3,04 menit).
+
+Karena itu `agg_median_global` menghitung mediannya **sekali jalan di atas baris
+mentah**, lewat satu kueri `GROUPING SETS`. Satu berkas memuat lima tingkat
+agregasi sekaligus, dibedakan kolom `tingkat`:
+
+| `tingkat` | Isi | Baris |
+|-----------|-----|------:|
+| `global` | seluruh perjalanan valid Januari 2026 | 1 |
+| `global_jenis_hari` | `hari_kerja` vs `akhir_pekan` | 2 |
+| `global_jenis_hari_padat` | `jenis_hari` × `is_jam_padat` | 4 |
+| `rute` | satu baris per rute, seluruh Januari | 39.427 |
+| `rute_jenis_hari` | rute × `jenis_hari`, seluruh Januari | 63.923 |
+
+Kolom dimensi yang tidak dipakai di satu tingkat **bernilai NULL** — di tingkat
+`global`, misalnya, `pulocationid`, `dolocationid`, `pu_zone`, `jenis_hari`, dan
+`is_jam_padat` semuanya NULL. Jadi setiap kueri ke berkas ini **wajib** menyaring
+`tingkat`, kalau tidak kelima tingkat akan tercampur. `sum(n)` di masing-masing
+tingkat sama persis dengan 3.492.504 baris valid. Dari 39.427 rute di tingkat
+`rute`, 7.567 rute punya `n >= 30` sesuai ambang minimal perjalanan per kelompok.
+
+Nilai `tingkat` yang sah tersedia di `src.data.TINGKAT_MEDIAN`, dan
+`src.data.tingkat_median_sah()` dipakai sebagai whitelist sebelum nilai dari
+widget atau URL masuk ke kueri:
+
+```python
+from src.data import path_agregat, tingkat_median_sah
+
+con.execute(
+    "SELECT med_durasi, med_fare FROM read_parquet(?) WHERE tingkat = ?",
+    [path_agregat("median_global"), tingkat_median_sah("global")],
+)
+
+con.execute(
+    "SELECT pu_zone, do_zone, n, med_durasi, med_fare FROM read_parquet(?) "
+    "WHERE tingkat = ? AND n >= ? ORDER BY n DESC LIMIT 10",
+    [path_agregat("median_global"), tingkat_median_sah("rute"), 30],
+)
+```
+
+Angka hasil nyata di tingkat `global`: median durasi **13,48 menit**, median
+`fare_amount` **15,60 USD**, median `total_amount` **23,05 USD**, median jarak
+**1,90 mil**, median kecepatan **9,41 mph**.
+
 **Box plot juga dilayani dari lapis agregat.** Box plot hanya butuh lima angka, bukan
 jutaan baris, sehingga `agg_rute` menyimpan `durasi_p10/p25/p75/p90` dan
 `fare_p10/p25/p75/p90` hasil `quantile_cont()`. Akibatnya **dashboard sama sekali tidak
 memerlukan berkas baris mentah 93 MB itu**: aplikasi di HuggingFace Spaces cukup jalan
-dari 8,7 MB yang ikut di repo, tanpa unduhan saat build maupun saat start.
+dari 10,2 MB yang ikut di repo, tanpa unduhan saat build maupun saat start.
 `src.data.path_trips_penuh()` tetap ada untuk analisis sekali jalan di laptop, bukan
 untuk dashboard.
 

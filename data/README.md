@@ -352,3 +352,60 @@ untuk dashboard.
 
 Kalau ambang pembersihan atau definisi jam padat diubah, urutannya:
 `python scripts/prepare_data.py --force` lalu `python scripts/aggregate_data.py --force`.
+
+## Tabel Referensi Zona — `data/raw/taxi_zone_lookup.csv` (ikut ter-commit)
+
+Berbeda dari berkas mentah lain di `data/raw/`, tabel zona TLC ini **ikut
+ter-commit** (ada pengecualian di `.gitignore`). Ukurannya hanya 12 KB, dan
+tanpa berkas ini daftar zona hanya bisa disusun dari nama zona yang kebetulan
+muncul di `agg_rute`, yaitu **260 zona** — padahal NYC punya **263 zona sah**
+(`LocationID` 1–263; 264 "Unknown" dan 265 "Outside of NYC" bukan zona
+sungguhan dan barisnya ditandai tidak valid oleh `scripts/prepare_data.py`).
+Tiga zona sisanya tidak pernah menjadi titik jemput maupun tujuan di Januari
+2026.
+
+Pathnya diambil lewat pintu akses yang sama dengan agregat:
+
+```python
+import duckdb
+from src.data import path_zona
+
+con.execute(
+    "SELECT LocationID AS zona_id, Borough AS borough, Zone AS zona "
+    "FROM read_csv_auto(?) WHERE LocationID NOT IN (?, ?) ORDER BY 2, 3",
+    [path_zona(), 264, 265],
+)
+```
+
+Konstanta `src.data.ZONA_TIDAK_DIKENAL` berisi `(264, 265)` supaya kode lain
+tidak perlu menuliskan angka itu lagi.
+
+## Verifikasi Kontrak Data — `scripts/verify_data.py`
+
+Angka-angka di dokumen ini tidak ada gunanya kalau tidak pernah diuji ulang.
+`scripts/verify_data.py` memeriksanya langsung ke berkas Parquet:
+
+```bash
+python scripts/verify_data.py          # cetak semua pemeriksaan
+python scripts/verify_data.py --diam   # hanya yang gagal
+```
+
+Skrip keluar dengan kode 1 kalau ada satu pemeriksaan gagal, jadi aman dipakai
+sebelum commit atau di CI. Yang diperiksa (52 pemeriksaan):
+
+1. Keenam berkas agregat ada dan jumlah barisnya persis seperti tabel di atas.
+2. Rekonsiliasi `sum(n)` = 3.492.504 di `agg_rute`, `agg_rute_harian`,
+   `agg_jam`, `agg_zona`, dan di kelima tingkat `agg_median_global`; serta
+   `sum(n_total)` = 3.724.882 dan `sum(n_valid)` = 3.492.504 di `agg_kualitas`.
+3. Rentang tanggal tepat 1–31 Januari 2026, 31 hari tanpa bolong.
+4. Aturan jam padat: hari kerja pukul 08–19, akhir pekan pukul 11–20; dan
+   pembagian padat/lengang di `agg_rute` serta `agg_rute_harian` menghasilkan
+   jumlah perjalanan yang sama dengan `agg_jam`.
+5. Label `jenis_hari` cocok dengan hari ISO dari kolom `tanggal`.
+6. Tabel zona berisi 263 zona sah, `LocationID` tidak ganda, semua zona yang
+   dipakai agregat ada di tabel itu, dan `agg_rute` bebas zona 264/265.
+7. Kolom kunci tidak null dan `n` selalu positif.
+
+Jalankan skrip ini setiap kali `scripts/aggregate_data.py` dijalankan ulang,
+atau setiap kali ambang pembersihan dan definisi jam padat diubah — karena
+kalau angkanya berubah, dokumen ini dan kueri Peran B ikut harus diperbarui.

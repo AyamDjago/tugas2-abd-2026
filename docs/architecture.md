@@ -94,7 +94,7 @@ flowchart TD
     E -->|Hasil ringkas Polars DataFrame| F[Streamlit Caching Layer<br/>@st.cache_data]
     F --> G[Sidebar Filter:<br/>zona asal/tujuan, jenis hari, metrik tarif]
     G --> H[Kartu KPI, grafik per jam Plotly,<br/>tabel rute berpaginasi]
-    H --> I[HuggingFace Spaces Live Web App<br/>Docker, port 8501]
+    H --> I[Streamlit Community Cloud<br/>requirements.txt, app.py]
 ```
 
 Urutan pemrosesan: Polars membersihkan data, lalu DuckDB membuat lima berkas agregat. Dashboard membaca berkas agregat melalui `src.data.path_agregat(nama)`. DuckDB menerapkan filter pada agregat dan Streamlit menyimpan hasil kueri ringkas di cache.
@@ -127,7 +127,7 @@ Dijalankan sekali oleh skrip persiapan (`scripts/prepare_data.py`) memakai LazyF
 - Koneksi DuckDB dibuat sekali dengan `@st.cache_resource`.
 - Yang disimpan di cache hanya hasil agregasi (puluhan sampai ribuan baris), bukan dataset 3,7 juta baris. Tidak ada data mentah di `st.session_state`.
 - Tabel rincian memakai pagination (`LIMIT/OFFSET`) agar tidak mengirim ribuan baris ke browser.
-- Waktu muat awal (cold start) diuji di HF Spaces gratis pada Phase 3; target di bawah 10 detik untuk tampilan pertama.
+- Waktu muat awal (cold start) diuji di Streamlit Community Cloud pada Phase 3; target di bawah 10 detik untuk tampilan pertama.
 
 ### 4.4 Aturan Pengolahan & Kualitas Data
 - **Rentang tanggal:** berdasarkan waktu penjemputan, Januari 2026 saja.
@@ -143,9 +143,9 @@ Dijalankan sekali oleh skrip persiapan (`scripts/prepare_data.py`) memakai LazyF
 
 Ini persoalan yang harus diputuskan sebelum Phase 3, bukan saat deployment:
 `trips_clean.parquet` berukuran sekitar 93 MB dan diabaikan `.gitignore`, jadi
-berkas itu **tidak ikut ter-push**. `Dockerfile` hanya menyalin isi repo
-(`COPY . .`), sehingga tanpa penanganan khusus aplikasi di HuggingFace Spaces
-akan hidup tanpa data sama sekali.
+berkas itu **tidak ikut ter-push**. Streamlit Community Cloud hanya membaca
+isi repo GitHub (begitu pula `Dockerfile` lokal hanya menjalankan `COPY . .`),
+sehingga tanpa penanganan khusus aplikasi di Streamlit Community Cloud
 
 **Keputusan: dua lapis data, dengan satu pintu akses.**
 
@@ -167,8 +167,8 @@ akan hidup tanpa data sama sekali.
    Box plot hanya membutuhkan lima angka, bukan jutaan baris, sehingga `agg_rute`
    menyimpan persentil 10, 25, 75, dan 90 untuk durasi dan tarif. Tambahan itu
    berharga 2,3 MB dan menghapus satu-satunya alasan membawa berkas 93 MB ke
-   deployment. Akibatnya **tidak ada HuggingFace Dataset repo yang perlu dibuat,
-   Dockerfile tidak perlu disentuh, dan tidak ada unduhan saat build maupun saat
+   deployment. Akibatnya **tidak ada HuggingFace Dataset repo tambahan yang perlu dibuat,
+   `Dockerfile` opsional lokal tidak perlu disentuh, dan tidak ada unduhan saat build maupun saat
    start**. `src/data.py` tetap menyediakan `path_trips_penuh()` beserta jalur
    unduh lewat `ABD_HF_DATA_REPO` dan `ABD_HF_DATA_REVISION`, tetapi itu untuk
    analisis sekali jalan di laptop, bukan untuk dashboard.
@@ -178,7 +178,7 @@ masalah: Float32 menurunkannya dari 107 MB ke 93 MB, membuang kolom turunan ke
 69 MB, dan membuang nama zona ke 62 MB — masih terlalu besar untuk repo dan
 mengorbankan kenyamanan kueri. Git LFS menambah ketergantungan dan melanggar
 semangat aturan "jangan commit dataset". Menjalankan pembersihan saat build
-Docker membuat setiap rebuild mengunduh ulang 60 MB data mentah dan berisiko
+deployment cloud membuat setiap rebuild mengunduh ulang 60 MB data mentah dan berisiko
 kehabisan waktu build.
 
 **Konsekuensi untuk rancangan tampilan.** Median tidak bisa dijumlahkan, jadi
@@ -228,7 +228,7 @@ saat presentasi. Rinciannya di `data/README.md` bagian Lapis Agregat.
 |-------------|-------------------------------------|
 | Bagus Romadon (Peran A) | Sumber dan skema di `data/README.md`, skrip unduh, validasi dan transformasi Polars (`scripts/prepare_data.py`), aturan kualitas data, pra-agregasi (`scripts/aggregate_data.py`), dan lapisan akses data (`src/data.py`) |
 | Afzal Raditya Dharma (Peran B) | Kueri DuckDB di `src/queries.py`, strategi caching, filter sidebar, dan visualisasi Streamlit/Plotly |
-| Muhammad Hilman Al Hazmi (Peran C) | Dockerfile, pengujian integrasi, deployment dan uji cold start di Streamlit Community Cloud, video demo.|
+| Muhammad Hilman Al Hazmi (Peran C) | `Dockerfile` (opsional lokal), `requirements.txt`/CI, pengujian integrasi, deployment dan uji cold start di Streamlit Community Cloud, video demo. |
 
 Setiap anggota bekerja di branch masing-masing dan membuka pull request dari akun GitHub sendiri, lalu meninjau PR rekan, agar riwayat commit per individu terlihat.
 

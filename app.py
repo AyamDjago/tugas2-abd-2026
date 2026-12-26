@@ -18,6 +18,7 @@ from src.queries import (
     hitung_moving_average_polars,
     query_agregasi_per_jam,
     query_daftar_zona,
+    query_median_global,
     query_peringkat_selisih_rute,
     query_ringkasan_kualitas,
     query_rute_taksi,
@@ -117,9 +118,23 @@ def cached_quality_summary(_con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     return query_ringkasan_kualitas(_con)
 
 
-@st.cache_data(ttl=3600, max_entries=1, show_spinner=False)
-def cached_monthly_route_summary(_con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
-    return query_rute_taksi(_con)
+@st.cache_data(ttl=3600, max_entries=128, show_spinner=False)
+def cached_median_global(
+    _con: duckdb.DuckDBPyConnection,
+    tingkat: str = "global",
+    zona_asal: Optional[int] = None,
+    zona_tujuan: Optional[int] = None,
+    jenis_hari: Optional[JenisHari] = None,
+    is_jam_padat: Optional[bool] = None,
+) -> pl.DataFrame:
+    return query_median_global(
+        _con,
+        tingkat=tingkat,
+        zona_asal=zona_asal,
+        zona_tujuan=zona_tujuan,
+        jenis_hari=jenis_hari,
+        is_jam_padat=is_jam_padat,
+    )
 
 
 def _format_zone_label(row: dict[str, object]) -> str:
@@ -216,10 +231,13 @@ with st.spinner("Membaca ringkasan perjalanan Januari..."):
     route_rows = cached_route_summary(
         con, origin_id, destination_id, day_type, metric
     )
-    monthly_route_rows = cached_monthly_route_summary(con)
+    global_rows = cached_median_global(con, "global")
     quality = cached_quality_summary(con).row(0, named=True)
 
-valid_trip_count = int(monthly_route_rows["jumlah_perjalanan"].sum() or 0)
+global_row = global_rows.row(0, named=True) if global_rows.height else None
+valid_trip_count = int(global_row["jumlah_perjalanan"]) if global_row else 0
+fare_col_global = "median_tarif" if metric == "fare_amount" else "median_total"
+
 selected_route_rows = pl.DataFrame()
 if origin_id is not None and destination_id is not None:
     selected_route_rows = route_rows.filter(
@@ -227,27 +245,192 @@ if origin_id is not None and destination_id is not None:
         & (pl.col("zona_tujuan_id") == destination_id)
     )
 
-busy_row = None
-fare_delta = None
-duration_delta = None
-if day_type is not None and selected_route_rows.height:
-    matches = selected_route_rows.filter(pl.col("is_jam_padat"))
-    if matches.height:
-        busy_row = matches.row(0, named=True)
-    quiet_matches = selected_route_rows.filter(~pl.col("is_jam_padat"))
-    if matches.height and quiet_matches.height:
-        fare_delta = float(matches["median_tarif"][0]) - float(
-            quiet_matches["median_tarif"][0]
-        )
-        duration_delta = float(matches["median_durasi_menit"][0]) - float(
-            quiet_matches["median_durasi_menit"][0]
-        )
-
-kpi_placeholder = (
-    "Pilih jenis hari"
-    if (origin_id is not None and destination_id is not None and day_type is None)
-    else "Pilih rute & hari"
+kpi_fare_label = f"Median {metric_label.lower()}"
+kpi_duration_label = "Median durasi"
+kpi_fare_value = "Tidak ada data"
+kpi_duration_value = "Tidak ada data"
+kpi_fare_help = "Median tarif dari agregat tervalidasi Januari 2026."
+kpi_duration_help = (
+    "Median waktu tempuh (menit) dari agregat tervalidasi Januari 2026."
 )
+fare_delta: Optional[float] = None
+duration_delta: Optional[float] = None
+
+if origin_id is None and destination_id is None:
+    if day_type is None:
+        if global_row is not None:
+            kpi_fare_label = f"Median {metric_label.lower()} (global)"
+            kpi_duration_label = "Median durasi (global)"
+            kpi_fare_value = format_usd(float(global_row[fare_col_global]))
+            kpi_duration_value = (
+                f"{float(global_row['median_durasi_menit']):.1f} mnt"
+            )
+            kpi_fare_help = (
+                "Median seluruh perjalanan valid Januari 2026 di semua zona NYC "
+                "(tingkat 'global')."
+            )
+            kpi_duration_help = (
+                "Median durasi seluruh perjalanan valid Januari 2026 di semua zona NYC "
+                "(tingkat 'global')."
+            )
+    else:
+        padat_global = cached_median_global(
+            con,
+            tingkat="global_jenis_hari_padat",
+            jenis_hari=day_type,
+            is_jam_padat=True,
+        )
+        lengang_global = cached_median_global(
+            con,
+            tingkat="global_jenis_hari_padat",
+            jenis_hari=day_type,
+            is_jam_padat=False,
+        )
+        if padat_global.height:
+            row_padat = padat_global.row(0, named=True)
+            kpi_fare_label = f"Median {metric_label.lower()} (jam padat)"
+            kpi_duration_label = "Median durasi (jam padat)"
+            kpi_fare_value = format_usd(float(row_padat[fare_col_global]))
+            kpi_duration_value = (
+                f"{float(row_padat['median_durasi_menit']):.1f} mnt"
+            )
+            kpi_fare_help = (
+                f"Median seluruh zona NYC pada jam padat ({day_label.lower()}), "
+                "dibandingkan terhadap jam lengang (tingkat 'global_jenis_hari_padat')."
+            )
+            kpi_duration_help = (
+                f"Median durasi seluruh zona NYC pada jam padat ({day_label.lower()}), "
+                "dibandingkan terhadap jam lengang (tingkat 'global_jenis_hari_padat')."
+            )
+            if lengang_global.height:
+                row_lengang = lengang_global.row(0, named=True)
+                fare_delta = float(row_padat[fare_col_global]) - float(
+                    row_lengang[fare_col_global]
+                )
+                duration_delta = float(row_padat["median_durasi_menit"]) - float(
+                    row_lengang["median_durasi_menit"]
+                )
+        else:
+            day_global = cached_median_global(
+                con, tingkat="global_jenis_hari", jenis_hari=day_type
+            )
+            if day_global.height:
+                row_day = day_global.row(0, named=True)
+                kpi_fare_label = (
+                    f"Median {metric_label.lower()} ({day_label.lower()})"
+                )
+                kpi_duration_label = f"Median durasi ({day_label.lower()})"
+                kpi_fare_value = format_usd(float(row_day[fare_col_global]))
+                kpi_duration_value = (
+                    f"{float(row_day['median_durasi_menit']):.1f} mnt"
+                )
+elif origin_id is not None and destination_id is not None:
+    if day_type is None:
+        route_global = cached_median_global(
+            con,
+            tingkat="rute",
+            zona_asal=origin_id,
+            zona_tujuan=destination_id,
+        )
+        if route_global.height:
+            row_rute = route_global.row(0, named=True)
+            kpi_fare_label = f"Median {metric_label.lower()} (rute)"
+            kpi_duration_label = "Median durasi (rute)"
+            kpi_fare_value = format_usd(float(row_rute[fare_col_global]))
+            kpi_duration_value = (
+                f"{float(row_rute['median_durasi_menit']):.1f} mnt"
+            )
+            kpi_fare_help = (
+                "Median seluruh perjalanan valid rute terpilih sepanjang Januari 2026 "
+                "(gabungan hari kerja dan akhir pekan, tingkat 'rute')."
+            )
+            kpi_duration_help = (
+                "Median durasi seluruh perjalanan valid rute terpilih sepanjang Januari 2026 "
+                "(gabungan hari kerja dan akhir pekan, tingkat 'rute')."
+            )
+    else:
+        matches = (
+            selected_route_rows.filter(pl.col("is_jam_padat"))
+            if selected_route_rows.height
+            else pl.DataFrame()
+        )
+        quiet_matches = (
+            selected_route_rows.filter(~pl.col("is_jam_padat"))
+            if selected_route_rows.height
+            else pl.DataFrame()
+        )
+        if matches.height:
+            busy_row = matches.row(0, named=True)
+            kpi_fare_label = f"Median {metric_label.lower()} (jam padat)"
+            kpi_duration_label = "Median durasi (jam padat)"
+            kpi_fare_value = format_usd(float(busy_row["median_tarif"]))
+            kpi_duration_value = (
+                f"{float(busy_row['median_durasi_menit']):.1f} mnt"
+            )
+            kpi_fare_help = (
+                f"Median tarif rute terpilih pada jam padat ({day_label.lower()}), "
+                "dibandingkan terhadap jam lengang."
+            )
+            kpi_duration_help = (
+                f"Median waktu tempuh rute terpilih pada jam padat ({day_label.lower()}), "
+                "dibandingkan terhadap jam lengang."
+            )
+            if quiet_matches.height:
+                fare_delta = float(matches["median_tarif"][0]) - float(
+                    quiet_matches["median_tarif"][0]
+                )
+                duration_delta = float(
+                    matches["median_durasi_menit"][0]
+                ) - float(quiet_matches["median_durasi_menit"][0])
+        else:
+            route_day_global = cached_median_global(
+                con,
+                tingkat="rute_jenis_hari",
+                zona_asal=origin_id,
+                zona_tujuan=destination_id,
+                jenis_hari=day_type,
+            )
+            if route_day_global.height:
+                row_rute_hari = route_day_global.row(0, named=True)
+                kpi_fare_label = (
+                    f"Median {metric_label.lower()} ({day_label.lower()})"
+                )
+                kpi_duration_label = f"Median durasi ({day_label.lower()})"
+                kpi_fare_value = format_usd(
+                    float(row_rute_hari[fare_col_global])
+                )
+                kpi_duration_value = (
+                    f"{float(row_rute_hari['median_durasi_menit']):.1f} mnt"
+                )
+                kpi_fare_help = (
+                    f"Data jam padat tidak tersedia; menampilkan median gabungan rute "
+                    f"pada {day_label.lower()} (tingkat 'rute_jenis_hari')."
+                )
+                kpi_duration_help = kpi_fare_help
+else:
+    kpi_fare_value = "Pilih pasangan"
+    kpi_duration_value = "Pilih pasangan"
+    kpi_fare_help = (
+        "Pilih Zona asal sekaligus Zona tujuan untuk median rute, "
+        "atau set keduanya ke 'Semua zona' untuk median global."
+    )
+    kpi_duration_help = kpi_fare_help
+
+fare_delta_text = None
+if fare_delta is not None:
+    if abs(fare_delta) < 1e-9:
+        fare_delta_text = "$0.00 (sama)"
+    elif fare_delta > 0:
+        fare_delta_text = f"+{format_usd(fare_delta)} vs lengang"
+    else:
+        fare_delta_text = f"-{format_usd(abs(fare_delta))} vs lengang"
+
+duration_delta_text = None
+if duration_delta is not None:
+    if abs(duration_delta) < 0.05:
+        duration_delta_text = "0.0 menit (sama)"
+    else:
+        duration_delta_text = f"{duration_delta:+.1f} menit"
 
 kpi_trip, kpi_fare, kpi_duration, kpi_quality = st.columns(4)
 kpi_trip.metric(
@@ -257,30 +440,26 @@ kpi_trip.metric(
     help="Total perjalanan valid sepanjang Januari 2026. Nilai ini tidak berubah oleh filter rute.",
 )
 kpi_fare.metric(
-    f"Median {metric_label.lower()} (jam padat)",
-    format_usd(float(busy_row["median_tarif"])) if busy_row else kpi_placeholder,
-    delta=(
-        f"{format_usd(fare_delta)} lebih mahal"
-        if fare_delta is not None and fare_delta >= 0
-        else f"{format_usd(abs(fare_delta))} lebih murah"
-        if fare_delta is not None
-        else None
-    ),
+    kpi_fare_label,
+    kpi_fare_value,
+    delta=fare_delta_text,
+    delta_color="off",
     border=True,
-    help="Median tarif pada jam padat untuk kombinasi satu zona asal, zona tujuan, dan jenis hari.",
+    help=kpi_fare_help,
 )
 kpi_duration.metric(
-    "Median durasi (jam padat)",
-    f"{float(busy_row['median_durasi_menit']):.1f} mnt" if busy_row else kpi_placeholder,
-    delta=(f"{duration_delta:+.1f} menit" if duration_delta is not None else None),
+    kpi_duration_label,
+    kpi_duration_value,
+    delta=duration_delta_text,
+    delta_color="off",
     border=True,
-    help="Median waktu tempuh (menit) pada jam padat untuk kombinasi satu rute dan jenis hari.",
+    help=kpi_duration_help,
 )
 kpi_quality.metric(
-    "Data tidak valid (Januari)",
-    f"{int(quality['jumlah_tidak_valid']):,} ({float(quality['persen_tidak_valid']):.1f}%)",
+    f"Data tidak valid ({float(quality['persen_tidak_valid']):.1f}%)",
+    f"{int(quality['jumlah_tidak_valid']):,}",
     border=True,
-    help="Jumlah dan persentase baris anomali/tidak valid yang disaring pada tahap pembersihan data.",
+    help="Jumlah dan persentase baris anomali/tidak valid yang disaring pada tahap pembersihan data Januari 2026.",
 )
 
 tab_hourly, tab_route, tab_ranking = st.tabs(
@@ -531,21 +710,39 @@ with tab_route:
                 mime="text/csv",
             )
 
-            padat_rows = selected_route_rows.filter(pl.col("is_jam_padat"))
-            lengang_rows = selected_route_rows.filter(~pl.col("is_jam_padat"))
-            if not padat_rows.is_empty() and not lengang_rows.is_empty():
-                med_padat = float(padat_rows["median_tarif"].mean())
-                med_lengang = float(lengang_rows["median_tarif"].mean())
-                selisih_tarif = med_padat - med_lengang
-                dur_padat = float(padat_rows["median_durasi_menit"].mean())
-                dur_lengang = float(lengang_rows["median_durasi_menit"].mean())
-                selisih_durasi = dur_padat - dur_lengang
-                arah_tarif = "lebih mahal" if selisih_tarif >= 0 else "lebih murah"
-                st.info(
-                    f"**Temuan Audit Rute:** Pada jam padat, rata-rata median {metric_label.lower()} "
-                    f"**{format_usd(abs(selisih_tarif))} {arah_tarif}** ({format_usd(med_padat)} vs {format_usd(med_lengang)}) "
-                    f"dengan selisih waktu tempuh **{selisih_durasi:+.1f} menit** dibandingkan jam lengang."
+            temuan_lines = []
+            for kode_hari, nama_hari in [
+                ("hari_kerja", "Hari kerja"),
+                ("akhir_pekan", "Akhir pekan"),
+            ]:
+                hari_rows = selected_route_rows.filter(
+                    pl.col("jenis_hari") == kode_hari
                 )
+                padat = hari_rows.filter(pl.col("is_jam_padat"))
+                lengang = hari_rows.filter(~pl.col("is_jam_padat"))
+                if not padat.is_empty() and not lengang.is_empty():
+                    med_padat = float(padat["median_tarif"][0])
+                    med_lengang = float(lengang["median_tarif"][0])
+                    selisih_tarif = med_padat - med_lengang
+                    dur_padat = float(padat["median_durasi_menit"][0])
+                    dur_lengang = float(lengang["median_durasi_menit"][0])
+                    selisih_durasi = dur_padat - dur_lengang
+                    if abs(selisih_tarif) < 1e-9:
+                        teks_tarif = f"**sama** ({format_usd(med_padat)})"
+                    else:
+                        arah_tarif = (
+                            "lebih mahal" if selisih_tarif > 0 else "lebih murah"
+                        )
+                        teks_tarif = (
+                            f"**{format_usd(abs(selisih_tarif))} {arah_tarif}** "
+                            f"({format_usd(med_padat)} vs {format_usd(med_lengang)})"
+                        )
+                    temuan_lines.append(
+                        f"- **{nama_hari}:** Median {metric_label.lower()} jam padat {teks_tarif} "
+                        f"dengan selisih durasi **{selisih_durasi:+.1f} menit** dibandingkan jam lengang."
+                    )
+            if temuan_lines:
+                st.info("**Temuan Audit Rute:**\n" + "\n".join(temuan_lines))
             duration_box, fare_box = _route_boxplot(selected_route_rows, metric)
             box_columns = st.columns(2)
             box_columns[0].plotly_chart(duration_box, width="stretch")

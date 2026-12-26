@@ -264,17 +264,19 @@ def query_peringkat_selisih_rute(
 
 
 def query_daftar_zona(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
-    """Ambil pilihan zona asal/tujuan dari nama zona pada agregat rute."""
+    """Ambil seluruh zona TLC dari tabel referensi, termasuk yang tanpa perjalanan."""
+    from src.data import ZONA_TIDAK_DIKENAL, path_zona
+
     sql = """
-        SELECT DISTINCT pulocationid AS zona_id, pu_borough AS borough, pu_zone AS zona
-        FROM read_parquet(?)
-        UNION
-        SELECT DISTINCT dolocationid AS zona_id, do_borough AS borough, do_zone AS zona
-        FROM read_parquet(?)
-        ORDER BY borough, zona
+        SELECT DISTINCT
+            "LocationID"::INTEGER AS zona_id,
+            "Borough" AS borough,
+            "Zone" AS zona
+        FROM read_csv_auto(?, header = true)
+        WHERE "LocationID"::INTEGER NOT IN (?, ?)
+        ORDER BY borough, zona, zona_id
     """
-    path = _path_agregat("rute")
-    return _execute_to_polars(con, sql, [path, path])
+    return _execute_to_polars(con, sql, [path_zona(), *ZONA_TIDAK_DIKENAL])
 
 
 def query_agregasi_per_jam(

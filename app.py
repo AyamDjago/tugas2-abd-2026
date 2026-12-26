@@ -117,6 +117,11 @@ def cached_quality_summary(_con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     return query_ringkasan_kualitas(_con)
 
 
+@st.cache_data(ttl=3600, max_entries=1, show_spinner=False)
+def cached_monthly_route_summary(_con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
+    return query_rute_taksi(_con)
+
+
 def _format_zone_label(row: dict[str, object]) -> str:
     return f"{row['borough']} · {row['zona']} (ID {row['zona_id']})"
 
@@ -211,9 +216,10 @@ with st.spinner("Membaca ringkasan perjalanan Januari..."):
     route_rows = cached_route_summary(
         con, origin_id, destination_id, day_type, metric
     )
+    monthly_route_rows = cached_monthly_route_summary(con)
     quality = cached_quality_summary(con).row(0, named=True)
 
-valid_trip_count = int(route_rows["jumlah_perjalanan"].sum() or 0)
+valid_trip_count = int(monthly_route_rows["jumlah_perjalanan"].sum() or 0)
 selected_route_rows = pl.DataFrame()
 if origin_id is not None and destination_id is not None:
     selected_route_rows = route_rows.filter(
@@ -222,10 +228,20 @@ if origin_id is not None and destination_id is not None:
     )
 
 busy_row = None
+fare_delta = None
+duration_delta = None
 if day_type is not None and selected_route_rows.height:
     matches = selected_route_rows.filter(pl.col("is_jam_padat"))
     if matches.height:
         busy_row = matches.row(0, named=True)
+    quiet_matches = selected_route_rows.filter(~pl.col("is_jam_padat"))
+    if matches.height and quiet_matches.height:
+        fare_delta = float(matches["median_tarif"][0]) - float(
+            quiet_matches["median_tarif"][0]
+        )
+        duration_delta = float(matches["median_durasi_menit"][0]) - float(
+            quiet_matches["median_durasi_menit"][0]
+        )
 
 kpi_placeholder = (
     "Pilih jenis hari"
@@ -235,20 +251,28 @@ kpi_placeholder = (
 
 kpi_trip, kpi_fare, kpi_duration, kpi_quality = st.columns(4)
 kpi_trip.metric(
-    "Perjalanan valid (filter)",
+    "Perjalanan valid · Januari",
     f"{valid_trip_count:,}",
     border=True,
-    help="Total perjalanan valid pada Januari 2026 sesuai filter zona dan jenis hari yang dipilih.",
+    help="Total perjalanan valid sepanjang Januari 2026. Nilai ini tidak berubah oleh filter rute.",
 )
 kpi_fare.metric(
     f"Median {metric_label.lower()} (jam padat)",
     format_usd(float(busy_row["median_tarif"])) if busy_row else kpi_placeholder,
+    delta=(
+        f"{format_usd(fare_delta)} lebih mahal"
+        if fare_delta is not None and fare_delta >= 0
+        else f"{format_usd(abs(fare_delta))} lebih murah"
+        if fare_delta is not None
+        else None
+    ),
     border=True,
     help="Median tarif pada jam padat untuk kombinasi satu zona asal, zona tujuan, dan jenis hari.",
 )
 kpi_duration.metric(
     "Median durasi (jam padat)",
     f"{float(busy_row['median_durasi_menit']):.1f} mnt" if busy_row else kpi_placeholder,
+    delta=(f"{duration_delta:+.1f} menit" if duration_delta is not None else None),
     border=True,
     help="Median waktu tempuh (menit) pada jam padat untuk kombinasi satu rute dan jenis hari.",
 )
@@ -291,6 +315,9 @@ with tab_hourly:
         duration_trend = hitung_moving_average_polars(
             daily_hours, col_name="median_durasi_menit", window_size=3
         )
+        speed_trend = hitung_moving_average_polars(
+            daily_hours, col_name="median_kecepatan_mph", window_size=3
+        )
         fare_outliers = deteksi_anomali_iqr_polars(fare_trend, col_name="median_tarif")
 
         peak_vol_row = daily_hours.sort("jumlah_perjalanan", descending=True).row(0, named=True)
@@ -302,7 +329,7 @@ with tab_hourly:
             f"**pukul {int(peak_fare_row['jam_pickup']):02d}:00** ({format_usd(float(peak_fare_row['median_tarif']))})."
         )
 
-        volume_col, fare_col, duration_col = st.columns([1, 1, 1])
+        volume_col, fare_col, duration_col, speed_col = st.columns([1, 1, 1, 1])
         with volume_col:
             fig_volume = px.bar(
                 daily_hours.to_pandas(),
@@ -377,6 +404,34 @@ with tab_hourly:
                 template="plotly_white",
             )
             st.plotly_chart(fig_duration, width="stretch")
+        with speed_col:
+            speed_plot = speed_trend.to_pandas()
+            fig_speed = go.Figure()
+            fig_speed.add_trace(
+                go.Scatter(
+                    x=speed_plot["jam_pickup"],
+                    y=speed_plot["median_kecepatan_mph"],
+                    mode="lines+markers",
+                    name="Median kecepatan",
+                    line={"color": "#238636"},
+                )
+            )
+            fig_speed.add_trace(
+                go.Scatter(
+                    x=speed_plot["jam_pickup"],
+                    y=speed_plot["ma_3"],
+                    mode="lines",
+                    name="Rata-rata bergerak 3 jam",
+                    line={"color": "#176b2c", "dash": "dash"},
+                )
+            )
+            fig_speed.update_layout(
+                title="Median kecepatan",
+                xaxis_title="Jam penjemputan",
+                yaxis_title="Mil per jam",
+                template="plotly_white",
+            )
+            st.plotly_chart(fig_speed, width="stretch")
         st.caption("Titik merah menandai median tarif di luar rentang normal IQR 1,5×.")
 
 with tab_route:
@@ -608,8 +663,23 @@ with tab_ranking:
         st.caption(
             "Rute diurutkan menurut selisih absolut median tarif. Setiap kelompok memiliki minimal 30 perjalanan."
         )
+        page_size = 10
+        page_count = (ranking_rows.height + page_size - 1) // page_size
+        page_number = st.number_input(
+            "Halaman peringkat",
+            min_value=1,
+            max_value=page_count,
+            value=1,
+            step=1,
+            key="ranking_page",
+        )
+        page_rows = ranking_rows.slice((int(page_number) - 1) * page_size, page_size)
+        st.caption(
+            f"Menampilkan {page_rows.height} dari {ranking_rows.height} rute · "
+            f"halaman {int(page_number)} dari {page_count}."
+        )
         st.dataframe(
-            ranking_rows,
+            page_rows,
             hide_index=True,
             width="stretch",
             column_config={
